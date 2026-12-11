@@ -50,17 +50,21 @@ export function resolveTarget(
   return t.pdfPage >= 1 && t.pdfPage <= catalog.pages.length ? { ok: true, pdfPage: t.pdfPage } : missing;
 }
 
-let lastAt = 0;
-/** Strictly increasing timestamp, so same-millisecond calls keep their order. */
-function nextAt(): number {
-  lastAt = Math.max(Date.now(), lastAt + 1);
-  return lastAt;
+/** Next `at` for a store: above every stored value, so order survives reloads and clock steps back. */
+async function nextAt(store: { getAll(): Promise<unknown[]> }): Promise<number> {
+  const all = (await store.getAll()) as { at: number }[];
+  let max = 0;
+  for (const r of all) if (r.at > max) max = r.at;
+  return Math.max(Date.now(), max + 1);
 }
 
 export function createUserStore(db: IDBPDatabase): UserStore {
   return {
     async addBookmark(t, title) {
-      await db.put('bookmarks', { id: targetKey(t), title, target: t, at: nextAt() });
+      const tx = db.transaction('bookmarks', 'readwrite');
+      const at = await nextAt(tx.store);
+      await tx.store.put({ id: targetKey(t), title, target: t, at });
+      await tx.done;
     },
     async removeBookmark(id) {
       await db.delete('bookmarks', id);
@@ -71,7 +75,8 @@ export function createUserStore(db: IDBPDatabase): UserStore {
     },
     async pushRecent(t, title) {
       const tx = db.transaction('recents', 'readwrite');
-      await tx.store.put({ id: targetKey(t), title, target: t, at: nextAt() });
+      const at = await nextAt(tx.store);
+      await tx.store.put({ id: targetKey(t), title, target: t, at });
       const all = ((await tx.store.getAll()) as Recent[]).sort((a, b) => b.at - a.at);
       for (const r of all.slice(MAX_RECENTS)) await tx.store.delete(r.id);
       await tx.done;
@@ -96,9 +101,16 @@ export function createUserStore(db: IDBPDatabase): UserStore {
       } catch {
         throw new Error('Не удалось открыть PDF');
       }
-      const id = Date.now().toString(36) + Math.random().toString(36).slice(2);
-      await db.put('ownFiles', { id, name: file.name, size: file.size, addedAt: Date.now(), pages, hasText, blob: file });
-      return { id, pages, hasText };
+      for (let attempt = 0; ; attempt++) {
+        const id = Date.now().toString(36) + Math.random().toString(36).slice(2);
+        try {
+          // add (not put): never overwrite an existing own file.
+          await db.add('ownFiles', { id, name: file.name, size: file.size, addedAt: Date.now(), pages, hasText, blob: file });
+          return { id, pages, hasText };
+        } catch (e) {
+          if (attempt >= 2 || (e as { name?: string }).name !== 'ConstraintError') throw e;
+        }
+      }
     },
     async listOwnFiles() {
       const all = (await db.getAll('ownFiles')) as (OwnFileInfo & { blob?: Blob })[];
