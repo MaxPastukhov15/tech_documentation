@@ -38,7 +38,7 @@ public/data/
 
 ## 2. Карта папок и файлов
 
-Корень проекта: `C:\dev\pwa\.claude\worktrees\feat-parser`.
+Корень проекта: `C:\dev\pwa` (агенты работают во временной копии `C:\dev\pwa\.claude\worktrees\...`, а результат вливают сюда).
 
 **Исходные данные**
 - `catalog/catalog.pdf` - официальный PDF-каталог (82 страницы). Его вы заменяете при выходе новой версии.
@@ -209,7 +209,7 @@ public/data/
 Команды запускайте из PowerShell. Путь пишите с **заглавной** `C:`: из-за известной ошибки vitest (программы запуска тестов) со строчной буквой диска тесты не находятся.
 
 ```powershell
-Set-Location "C:\dev\pwa\.claude\worktrees\feat-parser"
+Set-Location "C:\dev\pwa"
 npm install
 npm test
 npx tsc --noEmit
