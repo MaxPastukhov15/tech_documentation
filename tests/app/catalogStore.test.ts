@@ -56,6 +56,18 @@ describe('catalogStore', () => {
     expect((await store.current())?.catalog.version).toBe('v1');
     const keys = (await db.getAllKeys('blobs')) as string[];
     expect(keys.filter((k) => k.startsWith('staged:'))).toEqual([]);
+    // next successful network attempt starts the download from scratch
+    expect(await store.checkForUpdate('/', makeServer('v2', '2027-03-15T10:00:00Z').fetchFn)).toBe('updated');
+    expect((await store.current())?.catalog.version).toBe('v2');
+  });
+
+  it('clears stale staged blobs at the start of a check', async () => {
+    const { db, store } = await freshStore();
+    await store.checkForUpdate('/', makeServer('v1', '2027-01-01T00:00:00Z').fetchFn);
+    await db.put('blobs', new Blob(['x']), 'staged:pdf');
+    expect(await store.checkForUpdate('/', makeServer('v1', '2027-01-01T00:00:00Z').fetchFn)).toBe('up-to-date');
+    const keys = (await db.getAllKeys('blobs')) as string[];
+    expect(keys.filter((k) => k.startsWith('staged:'))).toEqual([]);
   });
 
   it('offline on TypeError keeps version and lastCheck', async () => {
