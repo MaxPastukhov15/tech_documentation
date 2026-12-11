@@ -1,0 +1,13 @@
+.pdf-page { position: relative; margin: 0 auto; line-height: 1; }
+.pdf-page canvas { display: block; }
+.textLayer { position: absolute; inset: 0; overflow: hidden; opacity: 1; line-height: 1; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; }
+.textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+.textLayer .hl { background: rgba(255, 220, 0, 0.55); border-radius: 2px; }
+.viewer { display: flex; flex-direction: column; height: 100%; background: #444; }
+.viewer-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #222; color: #fff; font-size: 14px; }
+.viewer-bar .path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-bar button, .viewer-nav button { background: none; border: 0; color: inherit; font-size: 22px; padding: 4px 12px; cursor: pointer; }
+.viewer-body { flex: 1; overflow: auto; touch-action: pan-x pan-y; position: relative; }
+.viewer-slot { display: none; }
+.viewer-slot.cur { display: block; }
+.viewer-nav { display: flex; justify-content: space-between; align-items: center; background: #222; color: #fff; }
