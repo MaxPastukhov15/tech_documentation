@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { openDb } from '../../src/app/db';
 import { createUserStore, resolveTarget, type Target } from '../../src/app/userStore';
@@ -146,5 +146,47 @@ describe('ownIndex', () => {
     await indexOwnFile(db, r.id);
     await db.delete('ownFiles', r.id);
     expect(await loadOwnText(db)).toEqual([]);
+  });
+});
+
+describe('ordering across store instances', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('newest first even when the clock goes backwards', async () => {
+    const { db, store } = await fresh();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    await store.pushRecent({ source: 'catalog', pdfPage: 1 }, 'old');
+    await store.addBookmark({ source: 'catalog', pdfPage: 1 }, 'oldb');
+    now.mockReturnValue(5);
+    const store2 = createUserStore(db);
+    await store2.pushRecent({ source: 'catalog', pdfPage: 2 }, 'new');
+    await store2.addBookmark({ source: 'catalog', pdfPage: 2 }, 'newb');
+    expect((await store2.listRecents()).map(r => r.title)).toEqual(['new', 'old']);
+    expect((await store2.listBookmarks()).map(r => r.title)).toEqual(['newb', 'oldb']);
+  });
+
+  it('fresh recent is not trimmed when the store is full of later timestamps', async () => {
+    const { db, store } = await fresh();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    for (let i = 1; i <= 20; i++) await store.pushRecent({ source: 'catalog', pdfPage: i }, `p${i}`);
+    now.mockReturnValue(1);
+    await createUserStore(db).pushRecent({ source: 'catalog', pdfPage: 99 }, 'fresh');
+    const list = await store.listRecents();
+    expect(list).toHaveLength(20);
+    expect(list[0].title).toBe('fresh');
+  });
+});
+
+describe('own file ids', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('never overwrites an existing file on id collision', async () => {
+    const { store } = await fresh();
+    vi.spyOn(Math, 'random').mockReturnValueOnce(0.5).mockReturnValueOnce(0.5);
+    vi.spyOn(Date, 'now').mockReturnValue(1000);
+    const a = await store.addOwnFile(await textPdf(['A']));
+    const b = await store.addOwnFile(await textPdf(['B']));
+    expect(b.id).not.toBe(a.id);
+    expect(await store.listOwnFiles()).toHaveLength(2);
   });
 });
