@@ -44,6 +44,7 @@ export function createCatalogStore(db: IDBPDatabase): CatalogStore {
 
   async function run(baseUrl: string, fetchFn: typeof fetch): Promise<UpdateResult> {
     try {
+      await clearStaged();
       const res = await fetchFn(joinUrl(baseUrl, 'data/manifest.json'), { cache: 'no-store' });
       await db.put('kv', new Date().toISOString(), 'lastCheck');
       if (!res.ok) return 'failed';
