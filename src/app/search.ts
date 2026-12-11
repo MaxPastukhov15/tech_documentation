@@ -15,7 +15,7 @@ const nospace = (s: string) => s.replace(/\s+/g, '');
 function score(a: Article, q: string, words: string[]): number {
   const qn = nospace(q);
   let best = 0;
-  for (const raw of a.numbers) {
+  for (const raw of [...a.numbers, a.id]) {
     const n = normalize(raw);
     const parts = [n, ...n.split(' ')];
     if (nospace(n) === qn || parts.includes(q)) return 3;

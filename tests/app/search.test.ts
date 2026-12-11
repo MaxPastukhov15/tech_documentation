@@ -26,6 +26,7 @@ describe('search', () => {
   it('normalize', () => {
     expect(normalize('  Ёлка, A+B*. ')).toBe('елка a+b*');
   });
+  it('matches article id text', () => { expect(ids('3005 euro')[0]).toBe('3005 EURO'); });
   it('prefix number', () => { expect(ids('348')[0]).toBe('3486'); });
   it('exact before longer, tie by id', () => {
     expect(ids('3005')).toEqual(['3005', '3005 EURO']);

@@ -1,0 +1,32 @@
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body { font: 18px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #111; background: #fff; }
+a { color: #0a4fb3; }
+.app { display: flex; flex-direction: column; height: 100%; }
+.top { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 0 12px; background: #0a4fb3; color: #fff; }
+.top a { color: #fff; text-decoration: none; min-height: 48px; min-width: 48px; display: inline-flex; align-items: center; }
+.top .title { font-weight: 600; }
+.main { flex: 1; min-height: 0; overflow: auto; }
+.screen { padding: 12px; }
+h1 { font-size: 22px; margin: 8px 0; }
+h2 { font-size: 18px; margin: 16px 0 4px; color: #333; }
+.search { width: 100%; min-height: 48px; font-size: 18px; padding: 8px 12px; border: 2px solid #0a4fb3; border-radius: 8px; margin-bottom: 12px; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.tile, .row, .button, .small { display: flex; align-items: center; min-height: 48px; padding: 8px 12px; border-radius: 8px; border: 1px solid #b8c4d6; background: #f2f6fc; color: #111; text-decoration: none; font-size: 18px; }
+.tile { justify-content: center; font-weight: 600; }
+.row { margin-bottom: 8px; flex-direction: column; align-items: flex-start; justify-content: center; }
+.row small { color: #444; font-size: 14px; }
+.row.missing { color: #666; background: #eee; }
+.row-wrap { display: flex; gap: 8px; align-items: flex-start; }
+.row-wrap .row, .row-wrap .file { flex: 1; }
+.small { width: 48px; justify-content: center; cursor: pointer; }
+.button { display: inline-flex; background: #0a4fb3; color: #fff; border: 0; cursor: pointer; }
+.button:disabled { opacity: 0.6; }
+.badge { background: #ffd54a; color: #111; font-size: 13px; padding: 1px 6px; border-radius: 6px; margin-left: 4px; }
+.note { color: #333; }
+.error { color: #b00020; }
+.tree, .tree ul { list-style: none; padding-left: 16px; margin: 0; }
+.banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: #fff3c4; border-bottom: 1px solid #e0c96a; }
+.banner button { min-width: 48px; min-height: 48px; font-size: 18px; background: none; border: 0; cursor: pointer; }
+.toast { position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); background: #222; color: #fff; padding: 10px 16px; border-radius: 8px; }
+.main > .viewer { height: 100%; }
