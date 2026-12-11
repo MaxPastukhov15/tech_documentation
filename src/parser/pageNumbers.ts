@@ -6,23 +6,26 @@ export interface PrintedNumbers {
   undetected: number;
 }
 
-function candidates(lines: string[]): Set<number> {
+const FOOTER_LINES = 3;
+
+export function candidates(lines: string[]): Set<number> {
   const out = new Set<number>();
-  for (const raw of lines) {
+  lines.forEach((raw, idx) => {
     const l = raw.trim();
     if (/^\d{2,3}$/.test(l)) out.add(Number(l));
     else if (/^20 ?\d{2}$/.test(l)) {
       // even pages: printed number glued to "20", with or without a space ("2018" / "20 18")
       out.add(Number(l.replace(' ', '')));
       out.add(Number(l.slice(-2)));
-    } else {
-      // footer merged into neighbouring text: "20 84 по Вашему ..." or "... *250 85"
+    } else if (idx >= lines.length - FOOTER_LINES) {
+      // footer merged into neighbouring text, only in the last lines of the page:
+      // "20 84 по Вашему ..." or "текст ... *250 85" (the line must contain letters)
       const start = /^20 (\d{2}) \D/.exec(l);
       if (start) out.add(Number(start[1]));
-      const end = /\s(\d{2,3})$/.exec(l);
+      const end = /[A-Za-zА-Яа-яЁё].*\s(\d{2,3})$/.exec(l);
       if (end) out.add(Number(end[1]));
     }
-  }
+  });
   return out;
 }
 
