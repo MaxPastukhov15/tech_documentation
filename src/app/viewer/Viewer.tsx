@@ -75,9 +75,15 @@ export function Viewer(props: ViewerProps) {
     }
   };
   const onMove = (e: PointerEvent) => {
-    if (!pointers.current.has(e.pointerId)) return;
+    const prev = pointers.current.get(e.pointerId);
+    if (!prev) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gesture.current;
+    if (!g.pinching && pointers.current.size === 1 && zoomRef.current > 1 && body.current) {
+      // touch-action: none disables native scrolling, so pan manually when zoomed
+      body.current.scrollLeft -= e.clientX - prev.x;
+      body.current.scrollTop -= e.clientY - prev.y;
+    }
     if (g.pinching && pointers.current.size >= 2 && g.startDist > 0) {
       const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoomRef.current * (dist() / g.startDist)));
       // live preview via CSS transform; real re-render happens when the gesture ends
@@ -86,6 +92,14 @@ export function Viewer(props: ViewerProps) {
         inner.current.style.transform = `scale(${z / zoomRef.current})`;
       }
       g.ratio = z / zoomRef.current;
+    }
+  };
+  const onCancel = (e: PointerEvent) => {
+    // browser aborted the gesture: drop it, no page change / zoom commit
+    pointers.current.delete(e.pointerId);
+    if (pointers.current.size < 2 && gesture.current.pinching) {
+      if (inner.current) inner.current.style.transform = '';
+      gesture.current.pinching = false; gesture.current.startDist = 0; gesture.current.ratio = 1;
     }
   };
   const onUp = (e: PointerEvent) => {
@@ -127,12 +141,12 @@ export function Viewer(props: ViewerProps) {
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
-        onPointerCancel={onUp}
+        onPointerCancel={onCancel}
       >
         <div ref={inner}>
           {slots.map((p) => (
             <div key={p} class={p === page ? 'viewer-slot cur' : 'viewer-slot'}>
-              <PdfPage doc={doc} pdfPage={p} scale={scale} highlight={p === page ? highlight : undefined} />
+              <PdfPage doc={doc} pdfPage={p} scale={scale} highlight={p === props.initialPage ? highlight : undefined} />
             </div>
           ))}
         </div>
