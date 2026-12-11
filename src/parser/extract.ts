@@ -1,7 +1,7 @@
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
-import type { PageText } from './types';
+import type { PageText, TextItem } from './types';
 
-interface Item { str: string; x: number; y: number }
+type Item = TextItem;
 
 const Y_TOLERANCE = 2;
 
@@ -39,7 +39,13 @@ export async function extractPages(data: Uint8Array): Promise<PageText[]> {
         if (!('str' in it) || it.str.trim() === '') continue;
         items.push({ str: it.str, x: it.transform[4], y: it.transform[5] });
       }
-      pages.push({ pdfPage: n, lines: groupLines(items) });
+      pages.push({
+        pdfPage: n,
+        lines: groupLines(items),
+        items,
+        width: page.view[2] - page.view[0],
+        height: page.view[3] - page.view[1],
+      });
       page.cleanup();
     }
   } finally {
