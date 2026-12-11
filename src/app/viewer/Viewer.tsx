@@ -79,9 +79,10 @@ export function Viewer(props: ViewerProps) {
     if (!prev) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gesture.current;
-    if (!g.pinching && pointers.current.size === 1 && zoomRef.current > 1 && body.current) {
-      // touch-action: none disables native scrolling, so pan manually when zoomed
-      body.current.scrollLeft -= e.clientX - prev.x;
+    if (!g.pinching && pointers.current.size === 1 && body.current) {
+      // touch-action: none disables native scrolling, so scroll manually:
+      // zoomed = free pan; zoom 1 = vertical only (horizontal is the page swipe, handled in onUp)
+      if (zoomRef.current > 1) body.current.scrollLeft -= e.clientX - prev.x;
       body.current.scrollTop -= e.clientY - prev.y;
     }
     if (g.pinching && pointers.current.size >= 2 && g.startDist > 0) {
