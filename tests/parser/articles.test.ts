@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { extractPages } from '../../src/parser/extract';
 import { detectPrintedNumbers } from '../../src/parser/pageNumbers';
 import { assignSections } from '../../src/parser/sections';
-import { articleNumbers, mergeArticles, parseArticleIndex, scanPageArticles } from '../../src/parser/articles';
+import { articleNumbers, mergeArticles, parseArticleIndex, scanAllPages, scanPageArticles } from '../../src/parser/articles';
 import type { PageInfo, PageText } from '../../src/parser/types';
 
 describe('articleNumbers', () => {
@@ -38,12 +38,12 @@ describe('real catalog', () => {
   let infos: PageInfo[];
   let idx: NonNullable<ReturnType<typeof parseArticleIndex>>;
   let merged: ReturnType<typeof mergeArticles>;
+  let scanned: ReturnType<typeof scanAllPages>;
   beforeAll(async () => {
     pages = await extractPages(new Uint8Array(readFileSync('catalog/catalog.pdf')));
     infos = assignSections(pages, detectPrintedNumbers(pages).printed);
     idx = parseArticleIndex(pages)!;
-    const scanned = new Map<number, { id: string; name: string }[]>();
-    for (const p of pages) if (p.pdfPage < 79 && infos[p.pdfPage - 1].printed) scanned.set(p.pdfPage, scanPageArticles(p));
+    scanned = scanAllPages(pages, infos.map(i => i.printed));
     merged = mergeArticles(idx, scanned, infos);
     const unmapped = merged.issues.filter(i => i.level === 'error').length;
     const onlyScan = merged.articles.filter(a => !idx.some(r => r.id === a.id)).length;
@@ -63,7 +63,7 @@ describe('real catalog', () => {
     expect(idx.find(a => a.id === '2325')).toMatchObject({ name: 'Декоративный закрывающий профиль', printedPage: '62' });
     expect(idx.find(a => a.id === '2500')!.name).toBe('Саморез 4.8 * 38 мм для установки 2505 в 2040');
     expect(idx.find(a => a.id === '67827')!.name).toBe('Фальш-накладка с уплотнением А=27 мм, В=8 мм');
-    expect(idx.some(a => a.name.includes('Рихтовочная'))).toBe(false);
+    expect(idx.find(a => a.id === 'Рихтовочная пластина')).toMatchObject({ name: 'Рихтовочная пластина', printedPage: '74' });
     expect(idx.find(a => a.id === '3536')).toMatchObject({ printedPage: '74' });
     expect(idx.filter(a => a.id === '1409').map(a => a.printedPage)).toEqual(['26', '36']);
   });
@@ -77,6 +77,13 @@ describe('real catalog', () => {
     expect(articles.filter(a => a.id.startsWith('3005')).map(a => a.id).sort()).toEqual(['3005', '3005 EURO']);
     const comp = articles.find(a => a.id === '3510 + 3511')!;
     expect(comp.numbers).toEqual(['3510', '3511']);
+    const rih = articles.find(a => a.id === 'Рихтовочная пластина')!;
+    expect(rih.numbers).toEqual([]);
+    expect(rih.pdfPage).toBe(66);
+    const elite = articles.filter(a => a.id.startsWith('ELITE XT Комплект короба'));
+    expect(elite.length).toBeGreaterThanOrEqual(1);
+    for (const e of elite) { expect(e.numbers).toEqual([]); expect(e.pdfPage).toBeGreaterThanOrEqual(73); expect(e.pdfPage).toBeLessThanOrEqual(77); }
+    expect(scanned.has(79)).toBe(false);
     // index typos: 3081 is listed on 32 but the article is on printed 23 (pdf 15)
     expect(articles.find(a => a.id === '3081')!.pdfPage).toBe(15);
     expect(merged.issues.some(i => i.level === 'warning' && i.message.includes('3081'))).toBe(true);
