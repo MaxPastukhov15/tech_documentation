@@ -279,7 +279,8 @@ export function mergeArticles(
         continue;
       }
       const pageScan = scanned.get(pdf);
-      if (pageScan && !pageScan.some(s => s.id === id && s.name)) suspect.push(pdf);
+      // Unnumbered articles (numbers: []) cannot be found by scanning, so they are never suspect.
+      if (pageScan && articleNumbers(id).length > 0 && !pageScan.some(s => s.id === id && s.name)) suspect.push(pdf);
       else mapped.push(pdf);
     }
     const seen = scanPages.get(id) ?? [];
