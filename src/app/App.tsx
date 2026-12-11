@@ -72,9 +72,11 @@ export function App({ deps }: { deps: AppDeps }) {
     window.addEventListener('hashchange', onHash);
     window.addEventListener('online', onOnline);
     (async () => {
-      try { await reload(); } finally { setReady(true); }
-      navigator.storage?.persist?.().catch(() => {});
-      if (needsIosHint() && !(await deps.flags.get(IOS_FLAG))) setIosHint(true);
+      try { await reload(); } catch { /* keep going: still try to download */ } finally { setReady(true); }
+      try { navigator.storage?.persist?.()?.catch(() => {}); } catch { /* ignore */ }
+      try {
+        if (needsIosHint() && !(await deps.flags.get(IOS_FLAG))) setIosHint(true);
+      } catch { /* hint is optional */ }
       await check();
     })().catch(() => setChecking(false));
     return () => {

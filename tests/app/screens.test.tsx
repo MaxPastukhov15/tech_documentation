@@ -84,6 +84,13 @@ describe('screens', () => {
     expect(await screen.findByText('В этом файле нет текста — поиск по нему недоступен, просмотр работает.')).toBeTruthy();
   });
 
+  it('still checks for updates when the initial read fails', async () => {
+    const { deps, catalogStore } = makeDeps({ check: 'offline' });
+    catalogStore.current.mockRejectedValueOnce(new Error('idb'));
+    render(<App deps={deps} />);
+    await waitFor(() => expect(catalogStore.checkForUpdate).toHaveBeenCalled());
+  });
+
   it('notice can be dismissed', async () => {
     const { deps, catalogStore } = makeDeps({ notice: 'Каталог обновлён до версии от 02.01.2026' });
     render(<App deps={deps} />);
