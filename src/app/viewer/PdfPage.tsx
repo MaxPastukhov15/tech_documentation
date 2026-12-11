@@ -1,0 +1,91 @@
+import { useEffect, useRef } from 'preact/hooks';
+import type { PDFDocumentProxy } from '../pdf';
+import { pdfjs } from '../pdf';
+
+export interface PdfPageProps {
+  doc: PDFDocumentProxy;
+  pdfPage: number; // 1-based
+  scale: number; // device-pixel render scale (canvas pixels per PDF unit)
+  highlight?: string[];
+}
+
+export function PdfPage({ doc, pdfPage, scale, highlight }: PdfPageProps) {
+  const box = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const textBox = useRef<HTMLDivElement>(null);
+  const hlKey = highlight ? highlight.join('|') : '';
+
+  useEffect(() => {
+    let cancelled = false;
+    let renderTask: { cancel(): void; promise: Promise<unknown> } | null = null;
+    let textLayer: { cancel(): void } | null = null;
+    let page: Awaited<ReturnType<PDFDocumentProxy['getPage']>> | null = null;
+
+    (async () => {
+      page = await doc.getPage(pdfPage);
+      if (cancelled) return;
+      const dpr = Math.max(1, window.devicePixelRatio || 1);
+      const viewport = page.getViewport({ scale });
+      const cssViewport = page.getViewport({ scale: scale / dpr });
+      const cv = canvas.current!;
+      cv.width = Math.floor(viewport.width);
+      cv.height = Math.floor(viewport.height);
+      cv.style.width = `${cssViewport.width}px`;
+      cv.style.height = `${cssViewport.height}px`;
+      const wrap = box.current!;
+      wrap.style.width = `${cssViewport.width}px`;
+      wrap.style.height = `${cssViewport.height}px`;
+      const ctx = cv.getContext('2d');
+      if (!ctx) return;
+      renderTask = page.render({ canvasContext: ctx, canvas: cv, viewport });
+      try {
+        await renderTask.promise;
+      } catch {
+        return; // cancelled
+      }
+      if (cancelled) return;
+      const tb = textBox.current!;
+      tb.replaceChildren();
+      tb.style.setProperty('--total-scale-factor', String(scale / dpr));
+      tb.style.setProperty('--scale-round-x', '1px');
+      tb.style.setProperty('--scale-round-y', '1px');
+      const tl = new pdfjs.TextLayer({
+        textContentSource: page.streamTextContent(),
+        container: tb,
+        viewport: cssViewport,
+      });
+      textLayer = tl;
+      try {
+        await tl.render();
+      } catch {
+        return;
+      }
+      if (cancelled || !highlight || highlight.length === 0) return;
+      let first: Element | null = null;
+      tb.querySelectorAll('span').forEach((s) => {
+        const t = s.textContent || '';
+        if (highlight.some((h) => t.includes(h))) {
+          s.classList.add('hl');
+          if (!first) first = s;
+        }
+      });
+      if (first) (first as Element).scrollIntoView({ block: 'center', inline: 'center' });
+    })().catch(() => {});
+
+    return () => {
+      cancelled = true;
+      try { renderTask?.cancel(); } catch { /* ignore */ }
+      try { textLayer?.cancel(); } catch { /* ignore */ }
+      const cv = canvas.current;
+      if (cv) { cv.width = 0; cv.height = 0; }
+      page?.cleanup();
+    };
+  }, [doc, pdfPage, scale, hlKey]);
+
+  return (
+    <div class="pdf-page" ref={box}>
+      <canvas ref={canvas} />
+      <div class="textLayer" ref={textBox} />
+    </div>
+  );
+}
