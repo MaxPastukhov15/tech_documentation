@@ -34,7 +34,8 @@ const SECTIONS: Sec[] = [
   { name: 'ПЕРЕЧЕНЬ АРТИКУЛОВ', label: 'Перечень артикулов', tile: null, shared: true },
 ];
 
-const SYS_RE = /Профильн\S* систем\S* IVAPER (62|70|74|82)(?!\s*I)/;
+const SYS_RE = /Профильн\S* систем\S* IVAPER (62|70|74|82)(?!\s*[I:])/;
+const ALL_RE = /62\s*I\s*70\s*I\s*74\s*I\s*82/;
 
 function findSection(lines: string[]): Sec | null {
   for (const l of lines) {
@@ -61,12 +62,11 @@ export function assignSections(pages: PageText[], printed: (string | null)[]): P
     if (p.lines.length > 0) {
       const found = findSection(p.lines);
       const sys = findSystem(p.lines);
-      if (found) {
-        sec = found;
-        system = found.shared ? 'all' : (sys ?? system);
-      } else if (sys) {
-        system = sys;
-      }
+      const allHdr = p.lines.some(l => ALL_RE.test(l));
+      if (found) sec = found;
+      if (sec?.shared) system = 'all';
+      else if (sys) system = sys;
+      else if (allHdr) system = 'all';
     }
     out.push({
       pdfPage: p.pdfPage,
