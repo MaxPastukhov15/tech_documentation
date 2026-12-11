@@ -1,0 +1,36 @@
+{
+  "name": "feat-parser",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "dev": "vite",
+    "build": "tsx scripts/build-catalog.ts && vite build",
+    "e2e": "playwright test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "idb": "^8.0.4",
+    "pdfjs-dist": "^6.5.438",
+    "preact": "^11.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vite-plugin-pwa": "^2.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^26.6.12",
+    "fake-indexeddb": "^6.2.9",
+    "tsx": "^4.23.15",
+    "vitest": "^5.1.2"
+  },
+  "private": "true"
+}
