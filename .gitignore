@@ -2,3 +2,5 @@ node_modules
 dist
 public/data
 .superpowers
+test-results
+playwright-report
