@@ -27,12 +27,17 @@ test('works offline after reload: shell, search, viewer with highlight', async (
   await expect(page.locator('.viewer-slot.cur canvas')).toBeVisible();
 
   // at most 3 canvases while paging forward
+  const label = page.locator('.viewer-nav span');
   for (let i = 0; i < 4; i++) {
+    const before = await label.textContent();
     await page.getByRole('button', { name: 'Вперёд' }).click();
-    await page.waitForTimeout(300);
+    await expect(label).not.toHaveText(before!);
+    await expect.poll(() => page.locator('.viewer-slot.cur canvas').evaluate((c: HTMLCanvasElement) => c.width)).toBeGreaterThan(0);
   }
   // (pdf.js adds its own 300x150 text-measure canvas outside .pdf-page)
+  await expect.poll(() => page.locator('.pdf-page canvas').count()).toBeGreaterThanOrEqual(1);
   expect(await page.locator('.pdf-page canvas').count()).toBeLessThanOrEqual(3);
+  expect(await page.locator('.pdf-page').count()).toBeLessThanOrEqual(3);
 });
 
 test('walk: search, open, bookmark, back, bookmark listed', async ({ page }) => {
