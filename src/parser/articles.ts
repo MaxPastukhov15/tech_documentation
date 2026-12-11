@@ -118,7 +118,11 @@ function eventsToRecords(events: Ev[]): IndexRecord[] {
   const out: IndexRecord[] = [];
   let cur: { id: string | null; name: string; page: number | null } | null = null;
   const flush = (): void => {
-    if (cur && cur.id) out.push({ id: cur.id, name: cur.name.replace(/\s+/g, ' ').trim(), printedPage: cur.page === null ? '' : String(cur.page) });
+    if (!cur) return;
+    const name = cur.name.replace(/\s+/g, ' ').trim();
+    // Unnumbered rows are found by name words: the name (without the "б/н" marker) is the id.
+    const id = cur.id ?? name.replace(NO_NUMBER, '').trim();
+    if (id) out.push({ id, name: cur.id ? name : id, printedPage: cur.page === null ? '' : String(cur.page) });
   };
   for (const ev of events) {
     if (ev.kind === 'start') { flush(); cur = { id: ev.id, name: ev.name, page: null }; }
@@ -159,8 +163,35 @@ export function parseArticleIndex(pages: PageText[]): IndexRecord[] | null {
 
 // ----------------------------------------------------------------- scan
 
+/** Scans every page before the index that has a printed number (the index itself is not scanned). */
+export function scanAllPages(pages: PageText[], printed: (string | null)[]): Map<number, ScannedArticle[]> {
+  const firstIndex = pages.findIndex(p => p.lines.some(l => l.includes(INDEX_TITLE)));
+  const limit = firstIndex < 0 ? pages.length : firstIndex;
+  const out = new Map<number, ScannedArticle[]>();
+  for (const p of pages.slice(0, limit)) {
+    if (printed[p.pdfPage - 1]) out.set(p.pdfPage, scanPageArticles(p));
+  }
+  return out;
+}
+
+// "ELITE XT Комплект короба 175*220, внутренняя ревизия": shutter-box kits have no article number.
+const ELITE_MARK = /(?:^|\s)ELITE XT\s+Комплект короба/;
+const ELITE_TITLE = /^Комплект короба\s+(\S+?)\.\s+(.+)$/;
+
+function scanEliteKits(lines: string[]): ScannedArticle[] {
+  if (!lines.some(l => ELITE_MARK.test(l))) return [];
+  const out: ScannedArticle[] = [];
+  for (const l of lines) {
+    const m = ELITE_TITLE.exec(l.trim());
+    if (!m) continue;
+    const name = `ELITE XT Комплект короба ${m[1]}, ${m[2].charAt(0).toLowerCase()}${m[2].slice(1)}`;
+    if (!out.some(o => o.id === name)) out.push({ id: name, name });
+  }
+  return out;
+}
+
 export function scanPageArticles(page: PageText): ScannedArticle[] {
-  const found: ScannedArticle[] = [];
+  const found: ScannedArticle[] = scanEliteKits(page.lines);
   for (const raw of page.lines) {
     const line = raw.trim();
     if (BARE_IDS.test(line)) {
@@ -252,15 +283,22 @@ export function mergeArticles(
       else mapped.push(pdf);
     }
     const seen = scanPages.get(id) ?? [];
+    // The catalog index has typos (e.g. 3081 listed on 32 instead of 23). When the listed page was
+    // scanned and does not show the article, but exactly one other page does, that page wins.
+    // With several candidates the choice is ambiguous, so the index page is kept.
+    const useScan = mapped.length === 0 && seen.length === 1;
     for (const pdf of suspect) {
-      // The catalog index has typos (e.g. 3081 listed on 32 instead of 23). When the listed page
-      // was scanned and does not show the article, but it is found elsewhere, the page wins.
-      const verdict = seen.length > 0 ? `используется найденная при сканировании pdf ${seen[0]}` : 'оставлена страница из перечня';
+      const verdict = mapped.length > 0
+        ? 'запись перечня пропущена, артикул указан и на другой странице'
+        : useScan ? `используется найденная при сканировании pdf ${seen[0]}`
+        : seen.length > 1 ? `найден на нескольких страницах (${seen.join(', ')}), оставлена страница из перечня`
+        : 'оставлена страница из перечня';
       issues.push({ level: 'warning', message: `Артикул ${id}: на pdf ${pdf} (перечень) не найден при сканировании страницы; ${verdict}` });
     }
     if (mapped.length === 0) {
-      if (seen.length > 0) mapped.push(seen[0]);
+      if (useScan) mapped.push(seen[0]);
       else if (suspect.length > 0) mapped.push(...suspect);
+      else if (seen.length > 0) mapped.push(seen[0]);
       else continue; // not mappable and never scanned: reported above as an error
     }
     build(id, records[0].name, mapped);
