@@ -25,6 +25,46 @@ function groupLines(items: Item[]): string[] {
     .filter(l => l.length > 0);
 }
 
+export interface OpenedPdf {
+  numPages: number;
+  /** Text of one page (1-based), lines joined by a space. */
+  pageText(n: number): Promise<string>;
+  destroy(): Promise<void>;
+}
+
+/** Opens a PDF for page-by-page text extraction. Rejects if the file cannot be opened. */
+export async function openPdfText(data: Uint8Array): Promise<OpenedPdf> {
+  // Copy: pdf.js transfers/detaches the buffer it is given.
+  const task = pdfjs.getDocument({ data: new Uint8Array(data), disableFontFace: true, verbosity: 0 });
+  let doc;
+  try {
+    doc = await task.promise;
+  } catch (e) {
+    await task.destroy().catch(() => undefined);
+    throw e;
+  }
+  return {
+    numPages: doc.numPages,
+    async pageText(n) {
+      const page = await doc.getPage(n);
+      try {
+        const content = await page.getTextContent();
+        const items: Item[] = [];
+        for (const it of content.items) {
+          if (!('str' in it) || it.str.trim() === '') continue;
+          items.push({ str: it.str, x: it.transform[4], y: it.transform[5] });
+        }
+        return groupLines(items).join(' ');
+      } finally {
+        page.cleanup();
+      }
+    },
+    async destroy() {
+      await task.destroy();
+    },
+  };
+}
+
 export async function extractPages(data: Uint8Array): Promise<PageText[]> {
   // Copy: pdf.js transfers/detaches the buffer it is given.
   const task = pdfjs.getDocument({ data: new Uint8Array(data), disableFontFace: true });
