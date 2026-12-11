@@ -7,7 +7,7 @@
     "doc": "docs"
   },
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run --dir tests",
     "dev": "vite",
     "build": "tsx scripts/build-catalog.ts && vite build",
     "e2e": "playwright test"
