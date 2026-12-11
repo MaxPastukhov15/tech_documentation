@@ -46,7 +46,9 @@ export function PdfPage({ doc, pdfPage, scale, highlight }: PdfPageProps) {
       if (cancelled) return;
       const tb = textBox.current!;
       tb.replaceChildren();
-      tb.style.setProperty('--scale-factor', String(scale / dpr));
+      tb.style.setProperty('--total-scale-factor', String(scale / dpr));
+      tb.style.setProperty('--scale-round-x', '1px');
+      tb.style.setProperty('--scale-round-y', '1px');
       const tl = new pdfjs.TextLayer({
         textContentSource: page.streamTextContent(),
         container: tb,
