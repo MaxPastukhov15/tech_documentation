@@ -231,8 +231,10 @@ export function mergeArticles(
   index: IndexRecord[],
   scanned: Map<number, ScannedArticle[]>,
   pages: PageInfo[],
-): { articles: Article[]; issues: BuildIssue[] } {
+): { articles: Article[]; issues: BuildIssue[]; unmapped: BuildIssue[] } {
   const issues: BuildIssue[] = [];
+  // index records whose printed page does not exist in the document (subset of `issues`)
+  const unmapped: BuildIssue[] = [];
   const pdfByPrinted = new Map<string, number>();
   for (const p of pages) if (p.printed !== null && !pdfByPrinted.has(p.printed)) pdfByPrinted.set(p.printed, p.pdfPage);
   const infoByPdf = new Map(pages.map(p => [p.pdfPage, p]));
@@ -275,7 +277,9 @@ export function mergeArticles(
     for (const r of records) {
       const pdf = pdfByPrinted.get(r.printedPage);
       if (pdf === undefined) {
-        issues.push({ level: 'error', message: `Артикул ${id}: страница «${r.printedPage}» из перечня не найдена в документе` });
+        const issue: BuildIssue = { level: 'error', message: `Артикул ${id}: страница «${r.printedPage}» из перечня не найдена в документе` };
+        issues.push(issue);
+        unmapped.push(issue);
         continue;
       }
       const pageScan = scanned.get(pdf);
@@ -308,5 +312,5 @@ export function mergeArticles(
   for (const [id, seen] of scanPages) {
     if (!byId.has(id)) build(id, scanName.get(id) ?? '', [seen[0]]);
   }
-  return { articles, issues };
+  return { articles, issues, unmapped };
 }

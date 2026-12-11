@@ -46,10 +46,11 @@ export async function buildCatalog(
   } else {
     const merged = mergeArticles(index, scanned, pages);
     articles = merged.articles;
-    const unmapped = merged.issues.filter(i => i.level === 'error');
-    for (const i of merged.issues) issues.push(i.level === 'error' ? { ...i, level: 'warning' } : i);
-    if (index.length > 0 && unmapped.length / index.length > MAX_BAD_SHARE) {
-      issues.push({ level: 'error', message: `Не сопоставлено со страницей ${unmapped.length} из ${index.length} артикулов перечня (> 10%)` });
+    const unmapped = new Set(merged.unmapped);
+    // Individual unmapped records are only warnings; the aggregate gate below decides. Other errors stay errors.
+    for (const i of merged.issues) issues.push(unmapped.has(i) ? { ...i, level: 'warning' } : i);
+    if (index.length > 0 && unmapped.size / index.length > MAX_BAD_SHARE) {
+      issues.push({ level: 'error', message: `Не сопоставлено со страницей ${unmapped.size} из ${index.length} артикулов перечня (> 10%)` });
     }
   }
 
