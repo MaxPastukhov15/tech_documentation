@@ -48,6 +48,7 @@ export function Viewer(props: ViewerProps) {
       setPageSize([v.width, v.height]);
     }).catch(() => {});
     props.onPageChange(page);
+    if (body.current) { body.current.scrollTop = 0; body.current.scrollLeft = 0; }
     return () => { alive = false; };
   }, [doc, page]);
 

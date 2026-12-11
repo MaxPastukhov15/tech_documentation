@@ -1,0 +1,148 @@
+import { useEffect, useState } from 'preact/hooks';
+import type { CatalogData } from '../parser/types';
+import type { CatalogStore } from './catalogStore';
+import type { UserStore } from './userStore';
+import type { OwnPageText } from './search';
+import { parseHash, type Route } from './router';
+import { Home } from './screens/Home';
+import { Section } from './screens/Section';
+import { Bookmarks } from './screens/Bookmarks';
+import { MyFiles } from './screens/MyFiles';
+import { Settings } from './screens/Settings';
+import { AllTree } from './screens/AllTree';
+import { CatalogView, OwnView } from './screens/View';
+
+export interface AppDeps {
+  catalog: CatalogStore;
+  user: UserStore;
+  baseUrl: string;
+  flags: { get(key: string): Promise<boolean>; set(key: string): Promise<void> };
+  loadOwnText: () => Promise<OwnPageText[]>;
+  indexOwnFile: (id: string, onProgress: (done: number, total: number) => void) => Promise<void>;
+}
+
+type Loaded = { catalog: CatalogData; pdf: Blob } | null;
+
+const IOS_FLAG = 'iosHintDismissed';
+
+function needsIosHint(): boolean {
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua);
+  return ios && !(navigator as unknown as { standalone?: boolean }).standalone;
+}
+
+const RESULT_TEXT: Record<string, string> = {
+  updated: 'Каталог обновлён',
+  'up-to-date': 'У вас последняя версия',
+  failed: 'Не удалось проверить обновления',
+  offline: 'Нет сети',
+};
+
+export function App({ deps }: { deps: AppDeps }) {
+  const { catalog: store, user, baseUrl } = deps;
+  const [route, setRoute] = useState<Route>(() => parseHash(location.hash));
+  const [data, setData] = useState<Loaded>(null);
+  const [ready, setReady] = useState(false);
+  const [checking, setChecking] = useState(true);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [lastCheck, setLastCheck] = useState<string | null>(null);
+  const [iosHint, setIosHint] = useState(false);
+
+  const reload = async () => {
+    setData(await store.current());
+    setNotice(await store.pendingNotice());
+    setLastCheck(await store.lastCheck());
+  };
+
+  const check = async (): Promise<string> => {
+    setChecking(true);
+    try {
+      const r = await store.checkForUpdate(baseUrl);
+      if (r === 'updated') await reload();
+      else setLastCheck(await store.lastCheck());
+      return RESULT_TEXT[r] ?? r;
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    const onHash = () => setRoute(parseHash(location.hash));
+    const onOnline = () => { check().catch(() => {}); };
+    window.addEventListener('hashchange', onHash);
+    window.addEventListener('online', onOnline);
+    (async () => {
+      try { await reload(); } finally { setReady(true); }
+      navigator.storage?.persist?.().catch(() => {});
+      if (needsIosHint() && !(await deps.flags.get(IOS_FLAG))) setIosHint(true);
+      await check();
+    })().catch(() => setChecking(false));
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('online', onOnline);
+    };
+  }, []);
+
+  const cat = data?.catalog ?? null;
+
+  const body = () => {
+    if (!ready) return <p class="note screen">Загрузка…</p>;
+    if (route.name === 'settings') return <Settings catalog={cat} lastCheck={lastCheck} onCheck={check} />;
+    if (route.name === 'files') return <MyFiles user={user} indexOwnFile={deps.indexOwnFile} />;
+    if (route.name === 'viewOwn') {
+      return <OwnView key={route.fileId + ':' + route.pdfPage} fileId={route.fileId} pdfPage={route.pdfPage} user={user} />;
+    }
+    if (!data || !cat) {
+      if (route.name === 'bookmarks') return <Bookmarks catalog={null} user={user} />;
+      return (
+        <div class="screen">
+          <p class="note">
+            {checking
+              ? 'Загружаем каталог…'
+              : 'Каталог ещё не загружен. Подключитесь к интернету — он скачается автоматически.'}
+          </p>
+          <Home catalog={null} loadOwnText={deps.loadOwnText} />
+        </div>
+      );
+    }
+    switch (route.name) {
+      case 'tile': return <Section catalog={cat} tileId={route.tileId} system={route.system} />;
+      case 'all': return <AllTree catalog={cat} />;
+      case 'bookmarks': return <Bookmarks catalog={cat} user={user} />;
+      case 'viewCatalog':
+        return (
+          <CatalogView
+            key={route.pdfPage + ':' + (route.hl ?? '')}
+            catalog={cat} pdf={data.pdf} pdfPage={route.pdfPage} hl={route.hl} user={user}
+          />
+        );
+      default: return <Home catalog={cat} loadOwnText={deps.loadOwnText} />;
+    }
+  };
+
+  const dismissIos = () => { setIosHint(false); deps.flags.set(IOS_FLAG).catch(() => {}); };
+
+  return (
+    <div class="app">
+      <header class="top">
+        {route.name === 'home'
+          ? <span class="title">Каталог IVAPER</span>
+          : <a class="back" href="#/" aria-label="На главный экран">‹ Главная</a>}
+        <a class="gear" href="#/settings" aria-label="Настройки">⚙</a>
+      </header>
+      {notice && (
+        <div class="banner" role="status">
+          <span>{notice}</span>
+          <button aria-label="Закрыть" onClick={() => { setNotice(null); store.ackNotice().catch(() => {}); }}>✕</button>
+        </div>
+      )}
+      {iosHint && (
+        <div class="banner" role="status">
+          <span>Добавьте на экран Домой, чтобы каталог хранился надёжнее</span>
+          <button aria-label="Закрыть" onClick={dismissIos}>✕</button>
+        </div>
+      )}
+      <main class="main">{body()}</main>
+    </div>
+  );
+}
