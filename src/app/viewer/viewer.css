@@ -2,12 +2,15 @@
 .pdf-page { position: relative; margin: 0 auto; line-height: 1; }
 .pdf-page canvas { display: block; }
 .textLayer { position: absolute; inset: 0; }
-.textLayer .hl { background: rgba(255, 220, 0, 0.55); border-radius: 2px; }
-.viewer { display: flex; flex-direction: column; height: 100%; background: #444; }
-.viewer-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #222; color: #fff; font-size: 14px; }
+.textLayer .hl { background: var(--md-highlight, rgba(255, 220, 0, 0.55)); border-radius: 2px; }
+.viewer { display: flex; flex-direction: column; height: 100%; background: var(--md-surface-container-highest); }
+.viewer-bar { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 16px; min-height: 48px; background: var(--md-surface-container); color: var(--md-on-surface-variant); font-size: 14px; border-bottom: 1px solid var(--md-outline-variant); }
 .viewer-bar .path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.viewer-bar button, .viewer-nav button { background: none; border: 0; color: inherit; font-size: 22px; padding: 4px 12px; cursor: pointer; }
+.viewer-bar button, .viewer-nav button { background: none; border: 0; color: var(--md-primary); font-size: 22px; min-width: 48px; min-height: 48px; padding: 4px 12px; border-radius: 999px; cursor: pointer; }
+.viewer-bar button:hover, .viewer-nav button:hover { background: color-mix(in srgb, var(--md-primary) 10%, transparent); }
+.viewer-bar button:disabled, .viewer-nav button:disabled { color: var(--md-outline); background: none; cursor: default; }
+.pdf-page { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); }
 .viewer-body { flex: 1; overflow: auto; touch-action: none; position: relative; }
 .viewer-slot { display: none; }
 .viewer-slot.cur { display: block; }
-.viewer-nav { display: flex; justify-content: space-between; align-items: center; background: #222; color: #fff; }
+.viewer-nav { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px; background: var(--md-surface-container); color: var(--md-on-surface); border-top: 1px solid var(--md-outline-variant); }
