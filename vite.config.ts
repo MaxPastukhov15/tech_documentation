@@ -17,8 +17,8 @@ export default defineConfig({
         lang: 'ru',
         start_url: './',
         scope: './',
-        theme_color: '#0a4fb3',
-        background_color: '#ffffff',
+        theme_color: '#f1ebea',
+        background_color: '#fcf8f7',
         icons: [
           { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
