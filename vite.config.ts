@@ -9,7 +9,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       // catalog data (data/**) is NOT precached: catalogStore downloads it into IndexedDB
-      includeAssets: ['icons/*.png'],
+      includeAssets: ['icons/*.png', 'icons/*.svg'],
       manifest: {
         name: 'Каталог IVAPER 2027',
         short_name: 'Каталог',
@@ -20,6 +20,7 @@ export default defineConfig({
         theme_color: '#f1ebea',
         background_color: '#fcf8f7',
         icons: [
+          { src: 'icons/icon.svg', sizes: 'any', type: 'image/svg+xml' },
           { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
           { src: 'icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
