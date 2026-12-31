@@ -1,6 +1,7 @@
 import { createContext, type ComponentChildren } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
-import { loadPdf, type PDFDocumentProxy } from '../pdf';
+import type { PDFDocumentProxy } from '../pdf';
+import type { PdfCache } from '../pdfCache';
 import { PdfPage } from '../viewer/PdfPage';
 import { fitScale } from '../viewer/canvasSize';
 import '../viewer/viewer.css';
@@ -67,8 +68,9 @@ export function PreviewOverlay({ doc, pdfPage, href, onClose, error }: OverlayPr
   );
 }
 
-/** Loads the PDF for the one preview that can be open; closing frees it. */
-function PreviewHost({ blob, target, onClose }: { blob?: Blob; target: PreviewTarget; onClose: () => void }) {
+/** Gets the PDF for the one preview that can be open; it stays open in the cache. */
+function PreviewHost({ blob, pdfCache, target, onClose }:
+  { blob?: Blob; pdfCache: PdfCache; target: PreviewTarget; onClose: () => void }) {
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [error, setError] = useState('');
   const thumbs = useContext(ThumbContext);
@@ -76,23 +78,20 @@ function PreviewHost({ blob, target, onClose }: { blob?: Blob; target: PreviewTa
 
   useEffect(() => {
     let alive = true;
-    let opened: PDFDocumentProxy | null = null;
     (async () => {
       if (!blob) throw new Error('no file');
-      const d = await loadPdf(blob);
-      if (!alive) { d.loadingTask.destroy(); return; }
-      opened = d;
-      setDoc(d);
+      const d = await pdfCache.get(blob);
+      if (alive) setDoc(d);
     })().catch(() => { if (alive) setError('Не удалось открыть файл'); });
-    return () => { alive = false; opened?.loadingTask.destroy(); };
+    return () => { alive = false; };
   }, [blob]);
 
   return <PreviewOverlay doc={doc} pdfPage={target.pdfPage} href={target.href} onClose={onClose} error={error} />;
 }
 
 /** `nav` counts navigations: any of them closes the preview. */
-export function PreviewProvider({ pdfs, nav, children }:
-  { pdfs?: Record<string, Blob>; nav: number; children: ComponentChildren }) {
+export function PreviewProvider({ pdfs, pdfCache, nav, children }:
+  { pdfs?: Record<string, Blob>; pdfCache: PdfCache; nav: number; children: ComponentChildren }) {
   const [target, setTarget] = useState<PreviewTarget | null>(null);
   const [open] = useState(() => (t: PreviewTarget) => {
     // an entry of its own, so the system "Back" closes the preview and stays on the list
@@ -114,7 +113,7 @@ export function PreviewProvider({ pdfs, nav, children }:
   return (
     <PreviewContext.Provider value={open}>
       {children}
-      {target && <PreviewHost blob={pdfs?.[target.doc]} target={target} onClose={close} />}
+      {target && <PreviewHost blob={pdfs?.[target.doc]} pdfCache={pdfCache} target={target} onClose={close} />}
     </PreviewContext.Provider>
   );
 }

@@ -1,5 +1,5 @@
 import type { CatalogData } from '../../parser/types';
-import { loadPdf, type PDFDocumentProxy } from '../pdf';
+import type { PDFDocumentProxy } from '../pdf';
 import { renderThumb } from './renderThumb';
 import { createThumbQueue } from './thumbQueue';
 import { thumbKey, type ThumbStore } from './thumbStore';
@@ -12,7 +12,7 @@ export interface ThumbService {
   pause(): void;
   resume(): void;
   subscribe(cb: () => void): () => void;
-  /** Stops the queue, closes the PDFs and revokes the URLs. */
+  /** Stops the queue and revokes the URLs; the PDFs stay with whoever gave `load`. */
   dispose(): void;
 }
 
@@ -28,12 +28,13 @@ const nextFrame = (cb: () => void) => {
 
 /** One service per installed catalog: it queues every page of every document. */
 export function createThumbService({
-  catalog, pdfs, store, load = loadPdf, render = renderThumb, idle = whenIdle, gapMs = 150, frame = nextFrame,
+  catalog, pdfs, store, load, render = renderThumb, idle = whenIdle, gapMs = 150, frame = nextFrame,
 }: {
   catalog: CatalogData;
   pdfs: Record<string, Blob>;
   store: ThumbStore;
-  load?: (blob: Blob) => Promise<PDFDocumentProxy>;
+  /** Opens a PDF once and owns it: the service never closes it. */
+  load: (blob: Blob) => Promise<PDFDocumentProxy>;
   render?: (doc: PDFDocumentProxy, pdfPage: number) => Promise<Blob>;
   idle?: (cb: () => void) => void;
   gapMs?: number;
@@ -49,7 +50,6 @@ export function createThumbService({
 
   const urls = new Map<string, string>();
   const listeners = new Set<() => void>();
-  const open = new Map<string, Promise<PDFDocumentProxy>>();
   let disposed = false;
   let announcing = false;
 
@@ -63,23 +63,13 @@ export function createThumbService({
     });
   };
 
-  const openDoc = (doc: string) => {
-    let pdf = open.get(doc);
-    if (!pdf) {
-      pdf = load(pdfs[doc]);
-      open.set(doc, pdf);
-      pdf.catch(() => open.delete(doc));
-    }
-    return pdf;
-  };
-
   const queue = createThumbQueue({
     store, idle, gapMs,
     async render(key) {
-      // dispose() may have run while the queue was reading the store: opening now would leak
+      // dispose() may have run while the queue was reading the store: nothing to open or draw then
       if (disposed) throw new Error('disposed');
       const { doc, pdfPage } = pages.get(key)!;
-      const pdf = await openDoc(doc);
+      const pdf = await load(pdfs[doc]);
       if (disposed) throw new Error('disposed');
       return render(pdf, pdfPage);
     },
@@ -120,8 +110,6 @@ export function createThumbService({
       disposed = true;
       queue.pause();
       listeners.clear();
-      for (const pdf of open.values()) pdf.then(d => d.loadingTask.destroy()).catch(() => {});
-      open.clear();
       urls.forEach(u => URL.revokeObjectURL(u));
       urls.clear();
     },

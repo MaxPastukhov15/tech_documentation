@@ -6,9 +6,9 @@ const viewer = vi.hoisted(() => ({ props: null as null | import('../../src/app/v
 vi.mock('../../src/app/viewer/Viewer', () => ({
   Viewer: (p: import('../../src/app/viewer/Viewer').ViewerProps) => { viewer.props = p; return <>{p.footer}</>; },
 }));
-const pdf = vi.hoisted(() => ({ destroy: vi.fn() }));
+const pdf = vi.hoisted(() => ({ destroy: vi.fn(), load: vi.fn() }));
 vi.mock('../../src/app/pdf', () => ({
-  loadPdf: vi.fn(async () => ({
+  loadPdf: pdf.load.mockImplementation(async () => ({
     getPage: async () => ({ getViewport: () => ({ width: 595, height: 842 }) }),
     loadingTask: { destroy: pdf.destroy },
   })),
@@ -114,8 +114,11 @@ function withThumbs(over: Parameters<typeof makeDeps>[0] = {}) {
 const paused = (s: { pause: { mock: { calls: unknown[] } }; resume: { mock: { calls: unknown[] } } }) =>
   s.pause.mock.calls.length > s.resume.mock.calls.length;
 
-beforeEach(() => { location.hash = '#/'; sessionStorage.clear(); history.replaceState(null, ''); thumbs.service = null; pdf.destroy.mockClear(); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+beforeEach(() => { location.hash = '#/'; sessionStorage.clear(); history.replaceState(null, ''); thumbs.service = null; pdf.destroy.mockClear(); pdf.load.mockClear(); });
+afterEach(async () => {
+  cleanup(); vi.unstubAllGlobals(); vi.useRealTimers();
+  await new Promise(r => setTimeout(r)); // unmounting closes the cached pdfs a tick later
+});
 
 describe('screens', () => {
   it('shows offline-empty message', async () => {
@@ -397,14 +400,43 @@ describe('screens', () => {
     fireEvent.click(page);
     await waitFor(() => expect(location.hash).toBe('#/view/2021/11'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    await waitFor(() => expect(pdf.destroy).toHaveBeenCalled());
+    await waitFor(() => expect(viewer.props?.initialPage).toBe(11));
+    // the viewer takes the document the preview has opened
+    expect(pdf.load).toHaveBeenCalledTimes(1);
+    expect(pdf.destroy).not.toHaveBeenCalled();
+  });
+
+  it('keeps one open pdf per document across navigations', async () => {
+    const { deps } = makeDeps();
+    location.hash = '#/view/2021/11';
+    const app = render(<App deps={deps} />);
+    for (const [hash, page] of [['#/view/2021/11', 11], ['#/view/2027/25', 25], ['#/view/2021/12', 12]] as const) {
+      viewer.props = null;
+      location.hash = hash;
+      await waitFor(() => expect(viewer.props?.initialPage).toBe(page));
+    }
+    expect(pdf.load).toHaveBeenCalledTimes(2);
+    expect(pdf.destroy).not.toHaveBeenCalled();
+    app.unmount();
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(2));
+  });
+
+  it('a catalog update closes the replaced pdfs', async () => {
+    const { deps, catalogStore } = makeDeps();
+    location.hash = '#/view/2021/11';
+    render(<App deps={deps} />);
+    await waitFor(() => expect(viewer.props?.initialPage).toBe(11));
+    catalogStore.current.mockResolvedValue({ catalog, pdfs: { '2021': new Blob(), '2027': new Blob() } });
+    catalogStore.checkForUpdate.mockResolvedValue('updated');
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(pdf.load).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(1));
   });
 
   it('preview closes by a tap outside and by the system Back', async () => {
     const { service } = fakeThumbs();
     const row = await openSection();
     for (const close of ['outside', 'back'] as const) {
-      pdf.destroy.mockClear();
       await hold(row);
       await screen.findByTestId('pdf-page');
       if (close === 'outside') {
@@ -418,9 +450,10 @@ describe('screens', () => {
       await waitFor(() => expect(history.state?.preview).toBeUndefined()); // the extra entry is gone
       expect(location.hash).toBe('#/tile/shtapik/70');
       // effect cleanups run after the next paint
-      await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(1));
       await waitFor(() => expect(paused(service)).toBe(false));
     }
+    expect(pdf.load).toHaveBeenCalledTimes(1); // closing a preview keeps the pdf open
+    expect(pdf.destroy).not.toHaveBeenCalled();
   });
 
   it('short tap navigates normally', async () => {
