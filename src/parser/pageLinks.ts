@@ -1,7 +1,10 @@
 import type { PageLink, PageText, PdfLinkAnnot, Rect, TextItem } from './types';
 
 export interface LinkTarget { doc: string; pdfPage: number }
-/** Where each article number is described: its main page in every document, in document order. */
+/**
+ * Where each article is described: its main page in every document, in document order. Keys are the texts
+ * that become links: every article number, plus the full id of numbered articles ("3005 EURO", "646****").
+ */
 export type ArticleHomes = Map<string, { articleId: string; homes: LinkTarget[] }>;
 
 const ROW_TOLERANCE = 2;
@@ -10,10 +13,11 @@ const TOUCHING = 0.5; // pt: items closer than this continue one word
 const MIN_NUMBER = 3; // "71******" gives the number "71", which in text is just a size
 
 const WORD = '0-9A-Za-zА-Яа-яЁё';
-const SIGN = '[*×/\\-–—]';
+const SIGN = '[*×\\-–—]';
+// "1500/1300" is a size; a slash spaced on both sides ("8009 / 7470") separates a list.
 // A comma or period next to 1-3 digits is a decimal ("0,646"); next to another article number it is a list.
-const SIGN_BEFORE = new RegExp(`(?:${SIGN}|\\d\\s*[xхXХ]|=)\\s*$|(?<!\\d)\\d{1,3}[.,]$`);
-const SIGN_AFTER = new RegExp(`^(?:\\s*(?:${SIGN}|[xхXХ]\\s*\\d)|\\.\\d|,\\d{1,3}(?!\\d))`);
+const SIGN_BEFORE = new RegExp(`(?:${SIGN}|\\d\\s*[xхXХ]|=)\\s*$|(?<!\\s)/\\s*$|/$|(?<!\\d)\\d{1,3}[.,]$`);
+const SIGN_AFTER = new RegExp(`^(?:\\s*(?:${SIGN}|[xхXХ]\\s*\\d)|\\.\\d|,\\d{1,3}(?!\\d)|/|\\s+/(?!\\s))`);
 // "RAL 9003, 9016": the whole list belongs to the word before it.
 const STANDARD_BEFORE = /(?:ГОСТ(?:\s*Р)?|RAL|(?<![А-Яа-яЁё])п\.)\s*(?:\d+\s*[,;]\s*)*$/;
 const UNIT_AFTER = /^\s*(?:мм|см|м2|м²|м|кг|Па|г\.|год)(?![А-Яа-яЁё])/;
@@ -55,11 +59,15 @@ const clampRect = (r: Rect): Rect => [clamp(r[0]), clamp(r[1]), clamp(r[2]), cla
 const hasArea = (r: Rect): boolean => r[2] > r[0] && r[3] > r[1];
 const overlaps = (a: Rect, b: Rect): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 
-function numberPattern(homes: ArticleHomes): RegExp | null {
-  const numbers = [...homes.keys()].filter(n => n.length >= MIN_NUMBER).sort((a, b) => b.length - a.length);
-  if (numbers.length === 0) return null;
-  const any = numbers.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-  return new RegExp(`(?<![${WORD}])(?:${any})(?![${WORD}])`, 'g');
+/** Matches any key of `homes`, the longest first: "3005 EURO" wins over "3005". */
+function keyPattern(homes: ArticleHomes): RegExp | null {
+  const keys = [...homes.keys()].filter(k => k.length >= MIN_NUMBER).sort((a, b) => b.length - a.length);
+  if (keys.length === 0) return null;
+  const any = keys.map(k => {
+    const end = k.endsWith('*') ? '(?![\\d*])' : `(?![${WORD}])`;
+    return k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+') + end;
+  });
+  return new RegExp(`(?<![${WORD}])(?:${any.join('|')})`, 'g');
 }
 
 /**
@@ -78,7 +86,7 @@ export function findPageLinks(
     .map(a => ({ kind: 'goto' as const, pdfPage: a.destPdfPage, rect: clampRect(a.rect) }))
     .filter(g => hasArea(g.rect));
 
-  const pattern = numberPattern(homes);
+  const pattern = keyPattern(homes);
   const { width, height, items } = page;
   if (!pattern || !width || !height || !items) return gotos;
 
@@ -88,12 +96,13 @@ export function findPageLinks(
       const before = row.text.slice(0, m.index);
       const after = row.text.slice(m.index + m[0].length);
       if (SIGN_BEFORE.test(before) || SIGN_AFTER.test(after) || STANDARD_BEFORE.test(before) || UNIT_AFTER.test(after)) continue;
-      const entry = homes.get(m[0])!;
+      const key = m[0].replace(/\s+/g, ' ');
+      const entry = homes.get(key)!;
       if (entry.homes.some(h => h.doc === doc && h.pdfPage === page.pdfPage)) continue;
       const first = row.boxes[m.index]!;
       const last = row.boxes[m.index + m[0].length - 1]!;
       const rect = clampRect([first.left / width, (height - first.y - first.h) / height, last.right / width, (height - first.y) / height]);
-      if (hasArea(rect) && !gotos.some(g => overlaps(g.rect, rect))) found.push({ number: m[0], articleId: entry.articleId, rect });
+      if (hasArea(rect) && !gotos.some(g => overlaps(g.rect, rect))) found.push({ number: key, articleId: entry.articleId, rect });
     }
   }
   found.sort((a, b) => a.rect[1] - b.rect[1] || a.rect[0] - b.rect[0]);
