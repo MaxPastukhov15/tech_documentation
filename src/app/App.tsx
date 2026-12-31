@@ -3,7 +3,7 @@ import type { CatalogData } from '../parser/types';
 import type { CatalogStore } from './catalogStore';
 import type { UserStore } from './userStore';
 import type { ThumbStore } from './thumbs/thumbStore';
-import type { AppUpdate } from './appUpdate';
+import type { AppUpdate, AppUpdateResult } from './appUpdate';
 import { createThumbService, type ThumbService } from './thumbs/thumbService';
 import { ThumbContext } from './thumbs/Thumb';
 import { PreviewProvider } from './preview/PreviewOverlay';
@@ -50,6 +50,14 @@ const RESULT_TEXT: Record<string, string> = {
   failed: 'Не удалось проверить обновления',
   offline: 'Нет сети',
 };
+const NEW_APP = 'Есть новая версия приложения';
+
+function resultText(catalog: string, app: AppUpdateResult): string {
+  if (app === 'available') return catalog === 'updated' ? `${RESULT_TEXT.updated}. ${NEW_APP}` : NEW_APP;
+  // the app could not be checked: do not say everything is the latest
+  if (app === 'offline' && catalog === 'up-to-date') return RESULT_TEXT.failed;
+  return RESULT_TEXT[catalog] ?? catalog;
+}
 
 export function App({ deps }: { deps: AppDeps }) {
   const { catalog: store, user, baseUrl } = deps;
@@ -62,6 +70,19 @@ export function App({ deps }: { deps: AppDeps }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [lastCheck, setLastCheck] = useState<string | null>(null);
   const [iosHint, setIosHint] = useState(false);
+  const [appWaiting, setAppWaiting] = useState(false);
+  const [appUpdated, setAppUpdated] = useState(false);
+
+  useEffect(() => {
+    const app = deps.appUpdate;
+    if (!app) return;
+    const update = () => setAppWaiting(app.available());
+    const unsubscribe = app.subscribe(update);
+    update();
+    app.consumeUpdatedFlag().then(setAppUpdated).catch(() => {});
+    return unsubscribe;
+  }, []);
+  const applyUpdate = () => { deps.appUpdate?.apply().catch(() => {}); };
 
   const [thumbs, setThumbs] = useState<ThumbService | null>(null);
   useEffect(() => {
@@ -79,14 +100,17 @@ export function App({ deps }: { deps: AppDeps }) {
 
   const check = async (): Promise<string> => {
     setChecking(true);
+    // runs alongside: it stays pending while a new version downloads, the catalog must not wait
+    const app: Promise<AppUpdateResult> = deps.appUpdate?.check().catch(() => 'none' as const) ?? Promise.resolve('none');
+    let r: string;
     try {
-      const r = await store.checkForUpdate(baseUrl);
+      r = await store.checkForUpdate(baseUrl);
       if (r === 'updated') await reload();
       else setLastCheck(await store.lastCheck());
-      return RESULT_TEXT[r] ?? r;
     } finally {
       setChecking(false);
     }
+    return resultText(r, await app);
   };
 
   useEffect(() => {
@@ -112,7 +136,14 @@ export function App({ deps }: { deps: AppDeps }) {
 
   const body = () => {
     if (!ready) return <p class="note screen">Загрузка…</p>;
-    if (route.name === 'settings') return <Settings catalog={cat} lastCheck={lastCheck} onCheck={check} />;
+    if (route.name === 'settings') {
+      return (
+        <Settings
+          catalog={cat} lastCheck={lastCheck} onCheck={check}
+          appUpdateAvailable={appWaiting} appUpdated={appUpdated} onApply={applyUpdate}
+        />
+      );
+    }
     if (route.name === 'files') return <MyFiles user={user} indexOwnFile={deps.indexOwnFile} />;
     if (route.name === 'viewOwn') {
       return <OwnView key={route.fileId + ':' + route.pdfPage} fileId={route.fileId} pdfPage={route.pdfPage} user={user} />;
@@ -156,6 +187,12 @@ export function App({ deps }: { deps: AppDeps }) {
           : <a class="back" href="#/" aria-label="На главный экран">‹ Главная</a>}
         <a class="gear" href="#/settings" aria-label="Настройки">⚙</a>
       </header>
+      {appWaiting && route.name === 'home' && (
+        <div class="banner" role="status">
+          <span>Доступна новая версия приложения</span>
+          <button class="action" onClick={applyUpdate}>Обновить</button>
+        </div>
+      )}
       {notice && (
         <div class="banner" role="status">
           <span>{notice}</span>
