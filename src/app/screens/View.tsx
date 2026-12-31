@@ -97,10 +97,14 @@ export function CatalogView({ catalog, pdfs, doc, pdfPage, hl, via, user }: Cata
     history.replaceState(history.state, '', viewHref(doc, cur.current));
     stack.push({ doc, pdfPage: cur.current });
     location.hash = viewHref(target.doc, target.pdfPage, { hl: l.kind === 'article' ? l.articleId : undefined, via: 'link' });
+    history.replaceState({ fromLink: true }, ''); // marks an entry that has its source right behind it
   };
 
   const backDoc = back && catalog.documents.find(d => d.id === back.doc);
   const goBack = () => {
+    // same history as the system "Back"; onEnter on the landing page pops the chain
+    if ((history.state as { fromLink?: boolean } | null)?.fromLink) { history.back(); return; }
+    // the chain outlived the history (restored session): go there directly
     const to = stack.pop();
     if (to) location.replace(viewHref(to.doc, to.pdfPage, { via: 'back' }));
   };

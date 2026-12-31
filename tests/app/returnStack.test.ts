@@ -32,6 +32,25 @@ describe('returnStack', () => {
     expect(s.peek()).toBeNull();
   });
 
+  it('onEnter pops when entering the top place via link', () => {
+    const s = createReturnStack(memory());
+    s.push(a); s.push(b);
+    s.onEnter({ ...b }, 'link');
+    expect(s.peek()).toEqual(a);
+  });
+
+  it('return button and system back walk a 3-step chain', () => {
+    const s = createReturnStack(memory());
+    const c = { doc: '2027', pdfPage: 26 };
+    s.onEnter(a);
+    s.push(a); s.onEnter(b, 'link');
+    s.push(b); s.onEnter(c, 'link');
+    s.onEnter(b); // back: the entry that was left has no via
+    expect(s.peek()).toEqual(a);
+    s.onEnter(a);
+    expect(s.peek()).toBeNull();
+  });
+
   it('persists in storage', () => {
     const storage = memory();
     createReturnStack(storage).push(a);
