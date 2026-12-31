@@ -8,6 +8,9 @@ export interface ThumbQueue {
   onReady(cb: (key: string) => void): () => void;
 }
 
+/** Thrown by `render`: the page is fine, draw it at the next chance. */
+export class RetryLater extends Error {}
+
 export function createThumbQueue({ store, render, idle, gapMs }: {
   store: ThumbStore;
   render: (key: string) => Promise<Blob>;
@@ -43,7 +46,8 @@ export function createThumbQueue({ store, render, idle, gapMs }: {
           await store.put(key, await render(key));
         }
         listeners.forEach(cb => cb(key));
-      } catch {
+      } catch (e) {
+        if (e instanceof RetryLater) pending.unshift(key);
         // a broken page (or a full storage) must not stop the others; a later want() retries
       } finally {
         current = null;

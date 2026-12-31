@@ -55,10 +55,14 @@ export function Viewer(props: ViewerProps) {
       const v = p.getViewport({ scale: 1 });
       setPageSize([v.width, v.height]);
     }).catch(() => {});
-    props.onPageChange(page);
-    if (body.current) { body.current.scrollTop = 0; body.current.scrollLeft = 0; }
     return () => { alive = false; };
   }, [doc, page]);
+
+  // by page only: a re-opened document must not throw the reader back to the top
+  useEffect(() => {
+    props.onPageChange(page);
+    if (body.current) { body.current.scrollTop = 0; body.current.scrollLeft = 0; }
+  }, [page]);
 
   const go = (p: number) => {
     if (p < 1 || p > pageCount) return;

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 
 vi.mock('../../src/app/pdf', () => ({ loadPdf: vi.fn() }));
 
-import { createPdfCache } from '../../src/app/pdfCache';
+import { createPdfCache, countRender, wasClosed } from '../../src/app/pdfCache';
 import type { PDFDocumentProxy } from '../../src/app/pdf';
 
 /** A fake `open`: every call makes a new document with its own `destroy`. */
@@ -65,6 +65,26 @@ describe('pdfCache', () => {
     fail(new Error('late'));
     await old;
     expect(cache.get(b)).toBe(next);
+  });
+
+  it('releaseHeavy closes only documents that drew more than the limit, then opens them anew', async () => {
+    const { open, cache } = fake();
+    const [few, many] = [new Blob(['f']), new Blob(['m'])];
+    const f = await cache.get(few);
+    const m = await cache.get(many);
+    for (let i = 0; i < 20; i++) countRender(f);
+    for (let i = 0; i < 21; i++) countRender(m);
+    cache.releaseHeavy(20);
+    await settle();
+    expect(destroyOf(m)).toHaveBeenCalledTimes(1);
+    expect(destroyOf(f)).not.toHaveBeenCalled();
+    expect([wasClosed(f), wasClosed(m)]).toEqual([false, true]);
+    const again = await cache.get(many);
+    expect(again).not.toBe(m);
+    cache.releaseHeavy(20); // the count starts over
+    await settle();
+    expect(destroyOf(again)).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledTimes(3);
   });
 
   it('dispose closes all', async () => {

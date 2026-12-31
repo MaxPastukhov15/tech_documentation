@@ -97,6 +97,19 @@ describe('thumbService', () => {
     expect(load).not.toHaveBeenCalled();
   });
 
+  it('draws a page again, on a fresh document, when its document was closed under it', async () => {
+    const { service, cache, open, render } = await setup();
+    render.mockImplementationOnce(async () => {
+      cache.releaseAll();
+      await Promise.resolve();
+      throw new Error('Transport destroyed');
+    });
+    await vi.waitFor(() => expect(service.progress()).toEqual({ done: 4, total: 4 }));
+    expect(render).toHaveBeenCalledTimes(5);
+    expect(open).toHaveBeenCalledTimes(3);
+    service.dispose();
+  });
+
   it('shows a stored thumb while the queue is paused', async () => {
     const { store, service, render } = await setup();
     service.pause();

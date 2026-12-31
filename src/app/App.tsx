@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { CatalogData } from '../parser/types';
 import type { CatalogStore } from './catalogStore';
 import type { UserStore } from './userStore';
 import type { ThumbStore } from './thumbs/thumbStore';
 import type { AppUpdate, AppUpdateResult } from './appUpdate';
 import { createThumbService, type ThumbService } from './thumbs/thumbService';
-import { ThumbContext } from './thumbs/Thumb';
 import { PreviewProvider } from './preview/PreviewOverlay';
 import { createPdfCache } from './pdfCache';
+import { watchVisibility } from './visibility';
+import { holdThumbs, ThumbContext } from './thumbs/Thumb';
 import type { OwnPageText } from './search';
 import { parseHash, type Route } from './router';
 import { Home } from './screens/Home';
@@ -38,6 +39,8 @@ export interface AppDeps {
 type Loaded = { catalog: CatalogData; pdfs: Record<string, Blob> } | null;
 
 const IOS_FLAG = 'iosHintDismissed';
+/** A document that has drawn more pages than this is closed when the viewer is left. */
+const KEEP_PDF_RENDERS = 20;
 
 function needsIosHint(): boolean {
   const ua = navigator.userAgent;
@@ -89,6 +92,15 @@ export function App({ deps }: { deps: AppDeps }) {
   const [pdfCache] = useState(() => createPdfCache());
   useEffect(() => () => pdfCache.dispose(), []);
   useEffect(() => { pdfCache.retain(Object.values(data?.pdfs ?? {})); }, [data]);
+  // memory is given back in the background and on leaving a long viewing; never between viewer pages
+  useEffect(() => watchVisibility(() => {}, pdfCache.releaseAll), []);
+  const wasViewing = useRef(false);
+  useEffect(() => {
+    const viewing = route.name === 'view' || route.name === 'viewOwn';
+    // runs after the viewer is gone, so nothing asks for the document again
+    if (wasViewing.current && !viewing) pdfCache.releaseHeavy(KEEP_PDF_RENDERS);
+    wasViewing.current = viewing;
+  }, [route]);
 
   const [thumbs, setThumbs] = useState<ThumbService | null>(null);
   useEffect(() => {
@@ -97,6 +109,15 @@ export function App({ deps }: { deps: AppDeps }) {
     setThumbs(service);
     return () => { setThumbs(null); service.dispose(); };
   }, [data]);
+  // in the background the queue must not open again what has just been closed
+  useEffect(() => {
+    if (!thumbs) return;
+    let release: (() => void) | undefined;
+    return watchVisibility(
+      () => { release?.(); release = undefined; },
+      () => { release ??= holdThumbs(thumbs); },
+    );
+  }, [thumbs]);
 
   const reload = async () => {
     setData(await store.current());

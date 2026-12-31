@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
-import { createThumbQueue } from '../../src/app/thumbs/thumbQueue';
+import { createThumbQueue, RetryLater } from '../../src/app/thumbs/thumbQueue';
 import type { ThumbStore } from '../../src/app/thumbs/thumbStore';
 
 function memStore(keys: string[] = []): ThumbStore {
@@ -40,6 +40,23 @@ function setup(stored: string[] = []) {
 }
 
 describe('thumbQueue', () => {
+  it('keeps a page that asked to be drawn later at the head of the queue', async () => {
+    const rendered: string[] = [];
+    let fail = true;
+    const queue = createThumbQueue({
+      store: memStore(), idle, gapMs: 0,
+      render: async key => {
+        rendered.push(key);
+        if (fail) { fail = false; throw new RetryLater(); }
+        return new Blob([key]);
+      },
+    });
+    queue.want('a', false);
+    queue.want('b', false);
+    await settle();
+    expect(rendered).toEqual(['a', 'a', 'b']);
+  });
+
   it('renders each page once', async () => {
     const { queue, rendered } = setup();
     for (const k of ['a', 'b', 'a', 'b']) queue.want(k, false);
