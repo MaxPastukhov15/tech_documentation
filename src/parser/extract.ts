@@ -1,5 +1,5 @@
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
-import type { PageText, TextItem } from './types';
+import type { PageText, PdfLinkAnnot, Rect, TextItem } from './types';
 
 type Item = TextItem;
 
@@ -65,11 +65,25 @@ export async function openPdfText(data: Uint8Array): Promise<OpenedPdf> {
   };
 }
 
-export async function extractPages(data: Uint8Array): Promise<PageText[]> {
+type PdfDocument = Awaited<ReturnType<typeof pdfjs.getDocument>['promise']>;
+
+/** 1-based target page of a link destination, or null if it cannot be resolved inside the document. */
+async function destPage(doc: PdfDocument, dest: unknown): Promise<number | null> {
+  try {
+    const explicit = typeof dest === 'string' ? await doc.getDestination(dest) : dest;
+    if (!Array.isArray(explicit)) return null;
+    return (await doc.getPageIndex(explicit[0])) + 1;
+  } catch {
+    return null;
+  }
+}
+
+export async function extractPages(data: Uint8Array): Promise<{ pages: PageText[]; links: PdfLinkAnnot[] }> {
   // Copy: pdf.js transfers/detaches the buffer it is given.
   const task = pdfjs.getDocument({ data: new Uint8Array(data), disableFontFace: true });
   const doc = await task.promise;
   const pages: PageText[] = [];
+  const links: PdfLinkAnnot[] = [];
   try {
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
@@ -77,19 +91,25 @@ export async function extractPages(data: Uint8Array): Promise<PageText[]> {
       const items: Item[] = [];
       for (const it of content.items) {
         if (!('str' in it) || it.str.trim() === '') continue;
-        items.push({ str: it.str, x: it.transform[4], y: it.transform[5] });
+        items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height });
       }
-      pages.push({
-        pdfPage: n,
-        lines: groupLines(items),
-        items,
-        width: page.view[2] - page.view[0],
-        height: page.view[3] - page.view[1],
-      });
+      const [x0, y0, x1, y1] = page.view;
+      const width = x1 - x0;
+      const height = y1 - y0;
+      pages.push({ pdfPage: n, lines: groupLines(items), items, width, height });
+      for (const a of await page.getAnnotations()) {
+        if (a.subtype !== 'Link' || !a.dest) continue;
+        const destPdfPage = await destPage(doc, a.dest);
+        if (destPdfPage === null) continue;
+        // PDF user space has its origin at the bottom left.
+        const [ax, ay, bx, by] = a.rect;
+        const rect: Rect = [(ax - x0) / width, (y1 - by) / height, (bx - x0) / width, (y1 - ay) / height];
+        links.push({ pdfPage: n, rect, destPdfPage });
+      }
       page.cleanup();
     }
   } finally {
     await task.destroy();
   }
-  return pages;
+  return { pages, links };
 }

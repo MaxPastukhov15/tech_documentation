@@ -13,6 +13,10 @@ export const TILES: { id: TileId; label: string }[] = [
   { id: 'multi', label: 'Мультисистемные' },
   { id: 'rolstavni', label: 'Рольставни' },
   { id: 'arhiv', label: 'Архив' },
+  { id: 'laminaciya', label: 'Ламинация' },
+  { id: 'ispytaniya', label: 'Испытания и характеристики' },
+  { id: 'primery', label: 'Примеры соединений' },
+  { id: 'oboznacheniya', label: 'Обозначения' },
 ];
 
 interface Sec { name: string; label: string; tile: TileId | null; shared: boolean }
@@ -73,7 +77,7 @@ export function assignSections(pages: PageText[], printed: (string | null)[]): P
       printed: printed[i] ?? null,
       system: sec ? system : null,
       section: sec ? sec.label : null,
-      tile: sec ? sec.tile : null,
+      tiles: sec?.tile ? [sec.tile] : [],
     });
   }
   return out;

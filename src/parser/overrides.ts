@@ -2,9 +2,11 @@ import type { Article, BuildIssue, PageInfo, SystemId, TileId } from './types';
 
 export interface Overrides {
   layout?: 'ivaper' | 'generic';
-  pages?: Record<string, { section?: string; tile?: TileId | null; system?: SystemId }>;
+  /** `tile` is the older single-value form of `tiles`. */
+  pages?: Record<string, { section?: string; tiles?: TileId[]; tile?: TileId | null; system?: SystemId }>;
   articles?: { add?: { id: string; name: string; printedPage: string }[]; rename?: Record<string, string>; hide?: string[] };
   sectionLabels?: Record<string, string>;
+  links?: { ignore?: { page: string; article: string; nth?: number }[] };
 }
 
 export function applyOverrides(
@@ -20,7 +22,8 @@ export function applyOverrides(
     const patch = p.printed !== null ? o.pages?.[p.printed] : undefined;
     if (patch) {
       if (patch.section !== undefined) next.section = patch.section;
-      if (patch.tile !== undefined) next.tile = patch.tile;
+      if (patch.tile !== undefined) next.tiles = patch.tile ? [patch.tile] : [];
+      if (patch.tiles !== undefined) next.tiles = patch.tiles;
       if (patch.system !== undefined) next.system = patch.system;
     }
     const label = next.section !== null ? o.sectionLabels?.[next.section] : undefined;

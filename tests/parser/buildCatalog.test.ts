@@ -54,7 +54,7 @@ describe('real catalog', () => {
 
   it('applies page and article overrides', async () => {
     const { catalog } = await buildCatalog(pdf, { pages: { '55': { tile: 'shtapik' } }, articles: { hide: ['1001'] } }, NOW);
-    expect(catalog.pages.find(p => p.printed === '55')!.tile).toBe('shtapik');
+    expect(catalog.pages.find(p => p.printed === '55')!.tiles).toEqual(['shtapik']);
     expect(catalog.articles.find(a => a.id === '1001')).toBeUndefined();
   }, 120000);
 });

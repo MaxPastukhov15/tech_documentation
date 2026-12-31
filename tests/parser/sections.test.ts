@@ -8,7 +8,7 @@ import type { PageInfo } from '../../src/parser/types';
 describe('assignSections', () => {
   let infos: PageInfo[];
   beforeAll(async () => {
-    const pages = await extractPages(new Uint8Array(readFileSync('catalog/catalog.pdf')));
+    const pages = (await extractPages(new Uint8Array(readFileSync('catalog/catalog.pdf')))).pages;
     infos = assignSections(pages, detectPrintedNumbers(pages).printed);
   }, 60000);
 
@@ -19,10 +19,10 @@ describe('assignSections', () => {
     [64, 'all', 'multi'], [72, 'all', 'arhiv'], [73, 'all', 'rolstavni'],
   ];
   it.each(cases)('page %i -> %s/%s', (p, system, tile) => {
-    expect(infos[p - 1]).toMatchObject({ system, tile });
+    expect(infos[p - 1]).toMatchObject({ system, tiles: [tile] });
   });
   it('page 1 has no section', () => expect(infos[0].section).toBeNull());
-  it('tiles', () => expect(TILES).toHaveLength(12));
+  it('tiles', () => expect(TILES).toHaveLength(16));
   it('pages 77-79 are all', () => {
     for (const p of [77, 78, 79]) expect(infos[p - 1].system).toBe('all');
   });
@@ -31,7 +31,7 @@ describe('assignSections', () => {
       { pdfPage: 1, lines: ['ШТАПИК'] },
       { pdfPage: 2, lines: ['IVAPER 62:', 'Профильная система IVAPER 62'] },
     ], [null, null]);
-    expect(r[1]).toMatchObject({ system: 'all', tile: 'shtapik' });
+    expect(r[1]).toMatchObject({ system: 'all', tiles: ['shtapik'] });
   });
   it('tree has shared node', () => {
     expect(buildTree(infos).some(n => n.label === 'Штапик')).toBe(true);

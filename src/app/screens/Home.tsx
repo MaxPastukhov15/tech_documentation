@@ -23,7 +23,7 @@ export function Home({ catalog, loadOwnText }: Props) {
     catalog?.pages.find(p => p.pdfPage === pdfPage)?.printed ?? String(pdfPage);
   const hasQuery = q.trim() !== '';
   const res = hasQuery ? search(q, catalog, ownText) : { catalog: [] as SearchHit[], own: [] as SearchHit[] };
-  const tiles = TILES.filter(t => catalog?.pages.some(p => p.tile === t.id));
+  const tiles = TILES.filter(t => catalog?.pages.some(p => p.tiles.includes(t.id)));
 
   return (
     <div class="screen">
