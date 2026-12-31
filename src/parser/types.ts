@@ -15,3 +15,5 @@ export interface TreeNode { label: string; pdfPage: number; children: TreeNode[]
 export interface CatalogData { version: string; publishedAt: string; pdfFile: string; layout: 'ivaper' | 'generic'; pages: PageInfo[]; articles: Article[]; tree: TreeNode[] }
 export interface Manifest { version: string; publishedAt: string; catalogFile: string; pdfFile: string; pdfBytes: number }
 export interface BuildIssue { level: 'warning' | 'error'; message: string }
+/** A tappable place on a page: an article number or a link embedded in the PDF. */
+export type PageLink = { kind: 'article'; articleId: string; rect: Rect } | { kind: 'goto'; pdfPage: number; rect: Rect };
