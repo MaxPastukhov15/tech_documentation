@@ -30,8 +30,9 @@ function setup({ registered = true } = {}) {
     set: vi.fn(async (k: string) => { calls.push(`set ${k}`); store.add(k); }),
     clear: async (k: string) => { store.delete(k); },
   };
-  const app = createAppUpdate({ register, flags });
-  return { app, options: () => options, registration, register, updateSW, flags, calls };
+  const reload = vi.fn(() => { calls.push('reload'); });
+  const app = createAppUpdate({ register, flags, reload });
+  return { app, options: () => options, registration, register, updateSW, flags, calls, reload };
 }
 
 describe('appUpdate', () => {
@@ -122,18 +123,58 @@ describe('appUpdate', () => {
     expect(registration.update).not.toHaveBeenCalled();
   });
 
+  function activate(worker: ReturnType<typeof fakeWorker>) {
+    worker.state = 'activated';
+    worker.dispatchEvent(new Event('statechange'));
+  }
+
   it('apply sets flag then calls updateSW(true)', async () => {
-    const { app, calls, updateSW } = setup();
+    const { app, registration, calls, updateSW } = setup();
+    registration.waiting = fakeWorker('installed');
     await app.apply();
     expect(calls).toEqual(['set appUpdated', 'updateSW']);
     expect(updateSW).toHaveBeenCalledWith(true);
   });
 
   it('apply updates even if the flag cannot be written', async () => {
-    const { app, flags, updateSW } = setup();
+    const { app, registration, flags, updateSW } = setup();
+    registration.waiting = fakeWorker('installed');
     flags.set.mockRejectedValue(new Error('quota'));
     await app.apply();
     expect(updateSW).toHaveBeenCalledWith(true);
+  });
+
+  it('found by check() only, then apply reloads once the worker is active', async () => {
+    const { app, options, registration, reload } = setup();
+    const worker = fakeWorker('installed');
+    registration.waiting = worker;
+    expect(await app.check()).toBe('available'); // the plugin never saw this worker
+    await app.apply();
+    expect(reload).not.toHaveBeenCalled();
+    activate(worker);
+    expect(reload).toHaveBeenCalledTimes(1);
+    options().onNeedReload!(); // the plugin may ask too
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('onNeedReload after apply reloads', async () => {
+    const { app, options, registration, reload } = setup();
+    registration.waiting = fakeWorker('installed');
+    await app.apply();
+    options().onNeedReload!();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('another tab applied: no reload until apply() here, which reloads directly', async () => {
+    const { app, options, registration, reload, updateSW } = setup();
+    options().onNeedRefresh!();
+    registration.waiting = null; // activated by the other tab
+    options().onNeedReload!();
+    expect(reload).not.toHaveBeenCalled();
+    expect(app.available()).toBe(true);
+    await app.apply();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(updateSW).not.toHaveBeenCalled();
   });
 
   it('consumeUpdatedFlag returns true once', async () => {

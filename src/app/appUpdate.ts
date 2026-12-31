@@ -25,12 +25,15 @@ function installEnd(worker: ServiceWorker): Promise<void> {
   });
 }
 
-export function createAppUpdate({ register, flags }: {
+export function createAppUpdate({ register, flags, reload = () => location.reload() }: {
   register: typeof import('virtual:pwa-register').registerSW;
   flags: { get(k: string): Promise<boolean>; set(k: string): Promise<void>; clear(k: string): Promise<void> };
+  reload?: () => void;
 }): AppUpdate {
   let registration: ServiceWorkerRegistration | undefined;
   let waiting = false;
+  let applied = false;
+  let reloaded = false;
   const listeners = new Set<() => void>();
 
   const found = () => {
@@ -39,8 +42,17 @@ export function createAppUpdate({ register, flags }: {
     listeners.forEach(fn => fn());
   };
 
+  // only a page where «Обновить» was tapped may reload
+  const reloadOnce = () => {
+    if (!applied || reloaded) return;
+    reloaded = true;
+    reload();
+  };
+
   const updateSW = register({
     onNeedRefresh: found,
+    // without this the plugin reloads every tab when one of them updates
+    onNeedReload: reloadOnce,
     onRegisteredSW: (_url, r) => { registration = r; },
   });
 
@@ -70,6 +82,13 @@ export function createAppUpdate({ register, flags }: {
     async apply() {
       // the notice after reload is optional; the update must not depend on it
       try { await flags.set(UPDATED_FLAG); } catch { /* ignore */ }
+      applied = true;
+      const worker = registration?.waiting;
+      // nothing waits: another tab has already activated the new version
+      if (registration && !worker) return reloadOnce();
+      // The plugin reloads only for workers it saw itself and on pages that had a controller,
+      // so watch the worker here. updateSW only sends SKIP_WAITING.
+      worker?.addEventListener('statechange', () => { if (worker.state === 'activated') reloadOnce(); });
       await updateSW(true);
     },
     async consumeUpdatedFlag() {
