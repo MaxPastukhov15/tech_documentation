@@ -2,12 +2,15 @@ import type { CatalogData } from '../../parser/types';
 import { TILES } from '../../parser/sections';
 import { viewHref } from '../router';
 import { pageLabel } from '../labels';
+import { Thumb, usePauseWhileScrolling } from '../thumbs/Thumb';
+import { PreviewLink } from '../preview/PreviewOverlay';
 
 interface Props { catalog: CatalogData; tileId: string; system?: string }
 
 const sysLabel = (s: string) => (s === 'all' ? 'Все системы' : `IVAPER ${s}`);
 
 export function Section({ catalog, tileId, system }: Props) {
+  usePauseWhileScrolling();
   const title = TILES.find(t => t.id === tileId)?.label ?? 'Раздел';
   // documents in their order, pages of each in page order
   const all = catalog.documents.flatMap(doc => doc.pages
@@ -25,11 +28,14 @@ export function Section({ catalog, tileId, system }: Props) {
       {showSystems
         ? systems.map(s => <a class="row" key={s} href={`#/tile/${tileId}/${s}`}>{sysLabel(s)}</a>)
         : pages.map(({ doc, page }) => (
-          <a class="row page" key={`${doc.id}:${page.pdfPage}`} href={viewHref(doc.id, page.pdfPage)}>
-            <span class="thumb" aria-hidden="true" />
+          <PreviewLink
+            class="row page" key={`${doc.id}:${page.pdfPage}`}
+            doc={doc.id} pdfPage={page.pdfPage} href={viewHref(doc.id, page.pdfPage)}
+          >
+            <Thumb doc={doc.id} pdfPage={page.pdfPage} label={pageLabel(doc, page.pdfPage)} />
             <span>{pageLabel(doc, page.pdfPage)} — {page.section ?? title}</span>
             <b class="badge">{doc.id}</b>
-          </a>
+          </PreviewLink>
         ))}
     </div>
   );

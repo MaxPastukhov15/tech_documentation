@@ -11,9 +11,11 @@ export interface PdfPageProps {
   highlight?: string[];
   links?: PageLink[];
   onLink?: (l: PageLink) => void;
+  /** Off for a picture-only view: no selectable text, no highlight. */
+  textLayer?: boolean;
 }
 
-export function PdfPage({ doc, pdfPage, scale, highlight, links, onLink }: PdfPageProps) {
+export function PdfPage({ doc, pdfPage, scale, highlight, links, onLink, textLayer: withText = true }: PdfPageProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const textBox = useRef<HTMLDivElement>(null);
@@ -22,7 +24,7 @@ export function PdfPage({ doc, pdfPage, scale, highlight, links, onLink }: PdfPa
   useEffect(() => {
     let cancelled = false;
     let renderTask: { cancel(): void; promise: Promise<unknown> } | null = null;
-    let textLayer: { cancel(): void } | null = null;
+    let textTask: { cancel(): void } | null = null;
     let page: Awaited<ReturnType<PDFDocumentProxy['getPage']>> | null = null;
 
     (async () => {
@@ -47,7 +49,7 @@ export function PdfPage({ doc, pdfPage, scale, highlight, links, onLink }: PdfPa
       } catch {
         return; // cancelled
       }
-      if (cancelled) return;
+      if (cancelled || !withText) return;
       const tb = textBox.current!;
       tb.replaceChildren();
       tb.style.setProperty('--total-scale-factor', String(scale / dpr));
@@ -58,7 +60,7 @@ export function PdfPage({ doc, pdfPage, scale, highlight, links, onLink }: PdfPa
         container: tb,
         viewport: cssViewport,
       });
-      textLayer = tl;
+      textTask = tl;
       try {
         await tl.render();
       } catch {
@@ -79,17 +81,17 @@ export function PdfPage({ doc, pdfPage, scale, highlight, links, onLink }: PdfPa
     return () => {
       cancelled = true;
       try { renderTask?.cancel(); } catch { /* ignore */ }
-      try { textLayer?.cancel(); } catch { /* ignore */ }
+      try { textTask?.cancel(); } catch { /* ignore */ }
       const cv = canvas.current;
       if (cv) { cv.width = 0; cv.height = 0; }
       page?.cleanup();
     };
-  }, [doc, pdfPage, scale, hlKey]);
+  }, [doc, pdfPage, scale, hlKey, withText]);
 
   return (
     <div class="pdf-page" ref={box}>
       <canvas ref={canvas} />
-      <div class="textLayer" ref={textBox} />
+      {withText && <div class="textLayer" ref={textBox} />}
       {links && links.length > 0 && onLink && <LinkLayer links={links} onLink={onLink} />}
     </div>
   );

@@ -4,6 +4,8 @@ import { TILES } from '../../parser/sections';
 import { search, type OwnPageText, type SearchHit } from '../search';
 import { viewHref, viewOwnHref } from '../router';
 import { pageLabel } from '../labels';
+import { Thumb, usePauseWhileScrolling } from '../thumbs/Thumb';
+import { PreviewLink } from '../preview/PreviewOverlay';
 
 interface Props {
   catalog: CatalogData | null;
@@ -13,6 +15,7 @@ interface Props {
 export function Home({ catalog, loadOwnText }: Props) {
   const [q, setQ] = useState('');
   const [ownText, setOwnText] = useState<OwnPageText[]>([]);
+  usePauseWhileScrolling();
 
   useEffect(() => {
     let alive = true;
@@ -39,17 +42,23 @@ export function Home({ catalog, loadOwnText }: Props) {
           {res.catalog.length === 0 && res.own.length === 0 && <p class="note">Ничего не найдено</p>}
           {res.catalog.length > 0 && <h2>Каталог</h2>}
           {res.catalog.map(h => h.kind === 'article' && (
-            <a class="row hit" key={`${h.article.id}:${h.loc.doc}`} href={viewHref(h.loc.doc, h.loc.pdfPage, { hl: h.article.id })}>
-              <span>
-                {h.article.id} {h.loc.name}
-                {h.loc.system && h.loc.system !== 'all' ? ` · IVAPER ${h.loc.system}` : ''}
-                {` · ${h.label}`}
-                <b class="badge">{h.loc.doc}</b>
+            <PreviewLink
+              class="row page hit" key={`${h.article.id}:${h.loc.doc}`}
+              doc={h.loc.doc} pdfPage={h.loc.pdfPage} href={viewHref(h.loc.doc, h.loc.pdfPage, { hl: h.article.id })}
+            >
+              <Thumb doc={h.loc.doc} pdfPage={h.loc.pdfPage} label={h.label} />
+              <span class="text">
+                <span>
+                  {h.article.id} {h.loc.name}
+                  {h.loc.system && h.loc.system !== 'all' ? ` · IVAPER ${h.loc.system}` : ''}
+                  {` · ${h.label}`}
+                  <b class="badge">{h.loc.doc}</b>
+                </span>
+                {h.loc.alsoOn.length > 0 && (
+                  <small>также: {h.loc.alsoOn.map(p => labelOf(h.loc.doc, p)).join(', ')}</small>
+                )}
               </span>
-              {h.loc.alsoOn.length > 0 && (
-                <small>также: {h.loc.alsoOn.map(p => labelOf(h.loc.doc, p)).join(', ')}</small>
-              )}
-            </a>
+            </PreviewLink>
           ))}
           {res.own.length > 0 && <h2>Мои файлы</h2>}
           {res.own.map((h, i) => h.kind === 'own' && (

@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import type { CatalogData } from '../parser/types';
 import type { CatalogStore } from './catalogStore';
 import type { UserStore } from './userStore';
 import type { ThumbStore } from './thumbs/thumbStore';
 import { createThumbService, type ThumbService } from './thumbs/thumbService';
+import { ThumbContext } from './thumbs/Thumb';
+import { PreviewProvider } from './preview/PreviewOverlay';
 import type { OwnPageText } from './search';
 import { parseHash, type Route } from './router';
 import { Home } from './screens/Home';
@@ -54,12 +56,12 @@ export function App({ deps }: { deps: AppDeps }) {
   const [lastCheck, setLastCheck] = useState<string | null>(null);
   const [iosHint, setIosHint] = useState(false);
 
-  const thumbs = useRef<ThumbService | null>(null);
+  const [thumbs, setThumbs] = useState<ThumbService | null>(null);
   useEffect(() => {
     if (!data || !deps.thumbs) return;
     const service = createThumbService({ ...data, store: deps.thumbs });
-    thumbs.current = service;
-    return () => { thumbs.current = null; service.dispose(); };
+    setThumbs(service);
+    return () => { setThumbs(null); service.dispose(); };
   }, [data]);
 
   const reload = async () => {
@@ -159,7 +161,11 @@ export function App({ deps }: { deps: AppDeps }) {
           <button aria-label="Закрыть" onClick={dismissIos}>✕</button>
         </div>
       )}
-      <main class="main">{body()}</main>
+      <ThumbContext.Provider value={thumbs}>
+        <PreviewProvider pdfs={data?.pdfs} nav={nav}>
+          <main class="main">{body()}</main>
+        </PreviewProvider>
+      </ThumbContext.Provider>
     </div>
   );
 }
