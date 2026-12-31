@@ -40,6 +40,97 @@ test('works offline after reload: shell, search, viewer with highlight', async (
   expect(await page.locator('.pdf-page').count()).toBeLessThanOrEqual(3);
 });
 
+/** Loads the app, waits for the catalog and the service worker, then cuts the network. */
+async function goOffline(page: import('@playwright/test').Page, context: import('@playwright/test').BrowserContext) {
+  await page.goto('/');
+  await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
+}
+
+/** Home -> «Импост» -> IVAPER 70, the list that holds 2021 page 2.09. */
+async function openImpost70(page: import('@playwright/test').Page) {
+  await page.locator('.tile', { hasText: 'Импост' }).click();
+  await page.locator('a.row', { hasText: 'IVAPER 70' }).click();
+  await expect(page.locator('a.row.page').first()).toBeVisible();
+}
+
+test('offline: open 2.09, tap 1702, return by button and by system back', async ({ page, context }) => {
+  await goOffline(page, context);
+  await openImpost70(page);
+  await page.locator('a.row.page', { hasText: '2.09' }).click();
+
+  const label = page.locator('.viewer-nav span');
+  const link = page.locator('.viewer-slot.cur .linkLayer button[aria-label="Артикул 1702"]');
+  const back = page.getByRole('button', { name: 'Вернуться к 2.09' });
+  await expect(label).toHaveText('2.09', { timeout: 30_000 });
+
+  const follow = async () => {
+    await expect(page.locator('.viewer-slot.cur .textLayer span').first()).toBeAttached({ timeout: 30_000 });
+    await link.click();
+    await expect(page).toHaveURL(/#\/view\/2021\/\d+\?hl=1702/);
+    await expect(label).not.toHaveText('2.09');
+    await expect(page.locator('.viewer-slot.cur .textLayer .hl').first()).toContainText('1702', { timeout: 30_000 });
+    await expect(back).toBeVisible();
+  };
+
+  await follow();
+  await back.click();
+  await expect(label).toHaveText('2.09', { timeout: 30_000 });
+  await expect(back).toHaveCount(0);
+
+  await follow();
+  await page.goBack();
+  await expect(label).toHaveText('2.09', { timeout: 30_000 });
+  await expect(back).toHaveCount(0);
+});
+
+test('long press in section opens preview', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
+  await openImpost70(page);
+  const list = page.url();
+  const row = page.locator('a.row.page', { hasText: '2.09' });
+  const preview = page.getByRole('dialog', { name: 'Предпросмотр страницы' });
+  const hold = async () => {
+    await row.hover();
+    await page.mouse.down();
+    await expect(preview).toBeVisible();
+    await page.mouse.up();
+    await expect(preview.locator('canvas')).toBeVisible({ timeout: 30_000 });
+    expect(page.url()).toBe(list); // the release did not follow the row
+  };
+
+  await hold();
+  await page.goBack();
+  await expect(preview).toHaveCount(0);
+  expect(page.url()).toBe(list);
+
+  await hold();
+  await preview.locator('.preview-page').click();
+  await expect(page).toHaveURL(/#\/view\/2021\/\d+$/);
+  await expect(preview).toHaveCount(0);
+});
+
+test('section shows 2021 before 2027', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
+  await openImpost70(page);
+  const docs = await page.locator('a.row.page .badge').allTextContents();
+  expect(docs).toContain('2021');
+  expect(docs).toContain('2027');
+  expect(docs).toEqual([...docs].sort());
+});
+
+test('the installed app is named for both documents', async ({ request }) => {
+  const manifest = await (await request.get('./manifest.webmanifest')).json();
+  expect(manifest.name).toBe('Каталог IVAPER');
+});
+
 test('walk: search, open, bookmark, back, bookmark listed', async ({ page }) => {
   await page.goto('/');
   const hit = await searchAndOpen(page, '3486');
