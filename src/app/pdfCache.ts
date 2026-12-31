@@ -20,7 +20,7 @@ export interface PdfCache {
 const renders = new WeakMap<PDFDocumentProxy, number>();
 const closed = new WeakSet<PDFDocumentProxy>();
 
-/** To be called for every page drawn from a document. */
+/** To be called for every page the viewer draws from a document; thumbnails do not count. */
 export function countRender(doc: PDFDocumentProxy): void {
   renders.set(doc, (renders.get(doc) ?? 0) + 1);
 }

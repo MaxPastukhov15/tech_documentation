@@ -70,6 +70,7 @@ export function App({ deps }: { deps: AppDeps }) {
   const [nav, setNav] = useState(0);
   const [data, setData] = useState<Loaded>(null);
   const [ready, setReady] = useState(false);
+  const [legacy, setLegacy] = useState(false);
   const [checking, setChecking] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const [lastCheck, setLastCheck] = useState<string | null>(null);
@@ -113,6 +114,8 @@ export function App({ deps }: { deps: AppDeps }) {
   useEffect(() => {
     if (!thumbs) return;
     let release: (() => void) | undefined;
+    // made while already hidden: no event will tell
+    if (document.visibilityState === 'hidden') release = holdThumbs(thumbs);
     return watchVisibility(
       () => { release?.(); release = undefined; },
       () => { release ??= holdThumbs(thumbs); },
@@ -121,6 +124,7 @@ export function App({ deps }: { deps: AppDeps }) {
 
   const reload = async () => {
     setData(await store.current());
+    setLegacy(await store.hasLegacyCatalog());
     setNotice(await store.pendingNotice());
     setLastCheck(await store.lastCheck());
   };
@@ -182,7 +186,9 @@ export function App({ deps }: { deps: AppDeps }) {
           <p class="note">
             {checking
               ? 'Загружаем каталог (около 40 МБ)…'
-              : 'Каталог ещё не загружен. Подключитесь к интернету — он скачается автоматически.'}
+              : legacy
+                ? 'Каталог обновляется до новой версии — подключитесь к интернету'
+                : 'Каталог ещё не загружен. Подключитесь к интернету — он скачается автоматически.'}
           </p>
           <Home catalog={null} loadOwnText={deps.loadOwnText} />
         </div>
@@ -214,7 +220,8 @@ export function App({ deps }: { deps: AppDeps }) {
           : <a class="back" href="#/" aria-label="На главный экран">‹ Главная</a>}
         <a class="gear" href="#/settings" aria-label="Настройки">⚙</a>
       </header>
-      {appWaiting && route.name === 'home' && (
+      {/* a reload during the first download would start it over */}
+      {appWaiting && route.name === 'home' && !(checking && !data) && (
         <div class="banner" role="status">
           <span>Доступна новая версия приложения</span>
           <button class="action" onClick={applyUpdate}>Обновить</button>

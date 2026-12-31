@@ -21,6 +21,7 @@ export function PdfPage({ doc, pdfPage, scale, highlight, links, onLink, textLay
   const canvas = useRef<HTMLCanvasElement>(null);
   const textBox = useRef<HTMLDivElement>(null);
   const hlKey = highlight ? highlight.join('|') : '';
+  const scrolled = useRef(''); // the page and highlight already scrolled to
 
   useEffect(() => {
     let cancelled = false;
@@ -53,7 +54,7 @@ export function PdfPage({ doc, pdfPage, scale, highlight, links, onLink, textLay
       }
       if (cancelled || !withText) return;
       const tb = textBox.current!;
-      tb.replaceChildren();
+      tb.textContent = ''; // replaceChildren() is Chrome 86+
       tb.style.setProperty('--total-scale-factor', String(scale / dpr));
       tb.style.setProperty('--scale-round-x', '1px');
       tb.style.setProperty('--scale-round-y', '1px');
@@ -77,7 +78,12 @@ export function PdfPage({ doc, pdfPage, scale, highlight, links, onLink, textLay
           if (!first) first = s;
         }
       });
-      if (first) (first as Element).scrollIntoView({ block: 'center', inline: 'center' });
+      // once: a re-opened document or a new scale must not throw the reader back
+      const target = `${pdfPage}|${hlKey}`;
+      if (first && scrolled.current !== target) {
+        scrolled.current = target;
+        (first as Element).scrollIntoView({ block: 'center', inline: 'center' });
+      }
     })().catch(() => {});
 
     return () => {

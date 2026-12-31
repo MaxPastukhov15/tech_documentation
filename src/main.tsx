@@ -9,8 +9,14 @@ import { indexOwnFile, loadOwnText } from './app/ownIndex';
 import { createThumbStore } from './app/thumbs/thumbStore';
 import './app/styles.css';
 
+function showText(text: string) {
+  const el = document.getElementById('app');
+  if (el) el.textContent = text;
+}
+
 async function start() {
-  const db = await openDb();
+  const db = await openDb(undefined, () => showText('Закройте другие окна приложения, чтобы продолжить запуск.'));
+  showText(''); // the message above, if it was shown
   const flags: AppDeps['flags'] = {
     get: async key => (await db.get('kv', key)) === true,
     set: async key => { await db.put('kv', true, key); },
@@ -29,7 +35,4 @@ async function start() {
   render(<App deps={deps} />, document.getElementById('app')!);
 }
 
-start().catch(() => {
-  const el = document.getElementById('app');
-  if (el) el.textContent = 'Не удалось запустить приложение: хранилище недоступно.';
-});
+start().catch(() => showText('Не удалось запустить приложение: хранилище недоступно.'));
