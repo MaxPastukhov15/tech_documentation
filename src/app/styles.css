@@ -215,6 +215,7 @@ a.row.page { -webkit-touch-callout: none; -webkit-user-select: none; user-select
   background: none; border: 0; border-radius: var(--md-radius-full); cursor: pointer;
 }
 .banner button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.banner .action { padding: 0 16px; font-weight: 500; }
 
 /* Snackbar */
 .toast {

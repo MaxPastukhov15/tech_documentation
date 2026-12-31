@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from 'node:fs';
 import { test, expect, devices } from '@playwright/test';
 
 async function searchAndOpen(page: import('@playwright/test').Page, q: string) {
@@ -124,6 +125,54 @@ test('section shows 2021 before 2027', async ({ page }) => {
   expect(docs).toContain('2021');
   expect(docs).toContain('2027');
   expect(docs).toEqual([...docs].sort());
+});
+
+test('fresh install shows no update banner', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await expect(page.getByText('Доступна новая версия приложения')).toHaveCount(0);
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Доступна новая версия приложения')).toHaveCount(0);
+});
+
+test('a new version waits, «Обновить» reloads the page on it', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
+
+  // "deploy" a new version into the served dist/: another title and its new precache revision
+  const html = readFileSync('dist/index.html', 'utf8');
+  const sw = readFileSync('dist/sw.js', 'utf8');
+  const revision = /(url:"index\.html",revision:")[^"]*/;
+  expect(sw).toMatch(revision);
+  try {
+    writeFileSync('dist/index.html', html.replace(/<title>[^<]*/, '<title>Новая версия'));
+    writeFileSync('dist/sw.js', sw.replace(revision, '$1e2e-new-version'));
+
+    await page.locator('a.gear').click();
+    await page.getByRole('button', { name: 'Проверить обновления' }).click();
+    await expect(page.getByText('Есть новая версия приложения')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('button', { name: 'Обновить', exact: true })).toBeVisible();
+    await expect(page).not.toHaveTitle('Новая версия'); // nothing reloads by itself
+
+    await page.locator('a.back').click();
+    await expect(page.getByText('Доступна новая версия приложения')).toBeVisible();
+    await page.getByRole('button', { name: 'Обновить', exact: true }).click();
+    await expect(page).toHaveTitle('Новая версия', { timeout: 30_000 });
+    await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByText('Доступна новая версия приложения')).toHaveCount(0);
+    await page.locator('a.gear').click();
+    await expect(page.getByText('Приложение обновлено')).toBeVisible();
+  } finally {
+    writeFileSync('dist/index.html', html);
+    writeFileSync('dist/sw.js', sw);
+  }
 });
 
 test('the installed app is named for both documents', async ({ request }) => {

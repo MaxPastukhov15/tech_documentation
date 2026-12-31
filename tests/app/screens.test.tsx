@@ -25,6 +25,7 @@ import { App, type AppDeps } from '../../src/app/App';
 import type { CatalogData } from '../../src/parser/types';
 import type { UserStore, OwnFileInfo } from '../../src/app/userStore';
 import type { CatalogStore } from '../../src/app/catalogStore';
+import type { AppUpdate, AppUpdateResult } from '../../src/app/appUpdate';
 
 const catalog: CatalogData = {
   version: '1', publishedAt: '2026-01-02T12:00:00Z',
@@ -512,5 +513,138 @@ describe('screens', () => {
     await open('#/view/2027/25?hl=3486');
     expect(stored()).toEqual([]);
     expect(screen.queryByText(/Вернуться/)).toBeNull();
+  });
+});
+
+function fakeAppUpdate({ result = 'none' as AppUpdateResult, updated = false } = {}) {
+  let waiting = false;
+  const listeners = new Set<() => void>();
+  const found = () => act(() => { waiting = true; listeners.forEach(fn => fn()); });
+  const appUpdate = {
+    available: () => waiting,
+    subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
+    check: vi.fn(async (): Promise<AppUpdateResult> => {
+      if (result === 'available') { waiting = true; listeners.forEach(fn => fn()); }
+      return result;
+    }),
+    apply: vi.fn(async () => {}),
+    consumeUpdatedFlag: vi.fn(async () => updated),
+  } satisfies AppUpdate;
+  return { appUpdate, found };
+}
+
+describe('app update', () => {
+  const BANNER = 'Доступна новая версия приложения';
+  const applyButton = () => screen.queryByRole('button', { name: 'Обновить' });
+  const open = (over: Parameters<typeof makeDeps>[0], fake: ReturnType<typeof fakeAppUpdate>) => {
+    const made = makeDeps(over);
+    made.deps.appUpdate = fake.appUpdate;
+    render(<App deps={made.deps} />);
+    return made;
+  };
+  /** Opens «Настройки» and, when the startup check is over, taps «Проверить обновления». */
+  const checkInSettings = async (check: string, app: AppUpdateResult) => {
+    location.hash = '#/settings';
+    const fake = fakeAppUpdate();
+    const { catalogStore } = open({}, fake);
+    await waitFor(() => expect(fake.appUpdate.check).toHaveBeenCalled());
+    catalogStore.checkForUpdate.mockResolvedValue(check);
+    if (app === 'available') {
+      fake.appUpdate.check.mockImplementation(async () => { await fake.found(); return app; });
+    } else fake.appUpdate.check.mockResolvedValue(app);
+    fireEvent.click(await screen.findByRole('button', { name: 'Проверить обновления' }));
+    return fake;
+  };
+
+  it('home shows update banner when app update is available', async () => {
+    const fake = fakeAppUpdate();
+    open({}, fake);
+    await screen.findByText('Штапик');
+    expect(screen.queryByText(BANNER)).toBeNull();
+    await fake.found();
+    expect(screen.getByText(BANNER)).toBeTruthy();
+    expect(screen.queryByLabelText('Закрыть')).toBeNull();
+    fireEvent.click(applyButton()!);
+    expect(fake.appUpdate.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('the banner is on the home screen only', async () => {
+    location.hash = '#/all';
+    const fake = fakeAppUpdate();
+    open({}, fake);
+    await screen.findByText('Обзор 2021');
+    await fake.found();
+    expect(screen.queryByText(BANNER)).toBeNull();
+  });
+
+  it('check result names both catalog and app', async () => {
+    const fake = await checkInSettings('updated', 'available');
+    expect(await screen.findByText('Каталог обновлён. Есть новая версия приложения')).toBeTruthy();
+    fireEvent.click(applyButton()!);
+    expect(fake.appUpdate.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('check result names the new app version alone', async () => {
+    await checkInSettings('up-to-date', 'available');
+    expect(await screen.findByText('Есть новая версия приложения')).toBeTruthy();
+    expect(applyButton()).toBeTruthy();
+  });
+
+  it.each([
+    ['updated', 'Каталог обновлён'],
+    ['up-to-date', 'У вас последняя версия'],
+  ])('catalog-only result unchanged: %s', async (check, text) => {
+    await checkInSettings(check, 'none');
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(applyButton()).toBeNull();
+  });
+
+  it('does not call the app latest when its check failed', async () => {
+    await checkInSettings('up-to-date', 'offline');
+    expect(await screen.findByText('Не удалось проверить обновления')).toBeTruthy();
+  });
+
+  it('a pending app check keeps the button busy but not the catalog', async () => {
+    const fake = fakeAppUpdate();
+    fake.appUpdate.check.mockReturnValue(new Promise(() => {}));
+    open({ current: null, check: 'offline' }, fake);
+    expect(await screen.findByText(/Каталог ещё не загружен/)).toBeTruthy();
+    location.hash = '#/settings';
+    const button = await screen.findByRole('button', { name: 'Проверить обновления' }) as HTMLButtonElement;
+    fireEvent.click(button);
+    await waitFor(() => expect(button.disabled).toBe(true));
+    await fake.found(); // the banner and «Обновить» do not wait for check()
+    expect(applyButton()).toBeTruthy();
+  });
+
+  it('looks for a new app version when the network returns', async () => {
+    const fake = fakeAppUpdate();
+    open({}, fake);
+    await waitFor(() => expect(fake.appUpdate.check).toHaveBeenCalledTimes(1));
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(fake.appUpdate.check).toHaveBeenCalledTimes(2));
+  });
+
+  it('settings shows app updated once after apply', async () => {
+    location.hash = '#/settings';
+    const fake = fakeAppUpdate({ updated: true });
+    open({}, fake);
+    expect(await screen.findByText('Приложение обновлено')).toBeTruthy();
+    expect(fake.appUpdate.consumeUpdatedFlag).toHaveBeenCalledTimes(1);
+    cleanup();
+    open({}, fakeAppUpdate());
+    await screen.findByRole('button', { name: 'Проверить обновления' });
+    expect(screen.queryByText('Приложение обновлено')).toBeNull();
+  });
+
+  it('no appUpdate dep keeps app working', async () => {
+    const { deps } = makeDeps({ check: 'updated' });
+    render(<App deps={deps} />);
+    await screen.findByText('Штапик');
+    expect(screen.queryByText(BANNER)).toBeNull();
+    location.hash = '#/settings';
+    fireEvent.click(await screen.findByRole('button', { name: 'Проверить обновления' }));
+    expect(await screen.findByText('Каталог обновлён')).toBeTruthy();
+    expect(applyButton()).toBeNull();
   });
 });
