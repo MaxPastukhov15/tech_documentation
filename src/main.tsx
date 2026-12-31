@@ -4,6 +4,7 @@ import { openDb } from './app/db';
 import { createCatalogStore } from './app/catalogStore';
 import { createUserStore } from './app/userStore';
 import { indexOwnFile, loadOwnText } from './app/ownIndex';
+import { createThumbStore } from './app/thumbs/thumbStore';
 import './app/styles.css';
 
 async function start() {
@@ -11,6 +12,7 @@ async function start() {
   const deps: AppDeps = {
     catalog: createCatalogStore(db),
     user: createUserStore(db),
+    thumbs: createThumbStore(db),
     baseUrl: import.meta.env.BASE_URL,
     flags: {
       get: async key => (await db.get('kv', key)) === true,

@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { CatalogData } from '../parser/types';
 import type { CatalogStore } from './catalogStore';
 import type { UserStore } from './userStore';
+import type { ThumbStore } from './thumbs/thumbStore';
+import { createThumbService, type ThumbService } from './thumbs/thumbService';
 import type { OwnPageText } from './search';
 import { parseHash, type Route } from './router';
 import { Home } from './screens/Home';
@@ -15,6 +17,8 @@ import { CatalogView, OwnView } from './screens/View';
 export interface AppDeps {
   catalog: CatalogStore;
   user: UserStore;
+  /** Without it no page thumbnails are made. */
+  thumbs?: ThumbStore;
   baseUrl: string;
   flags: { get(key: string): Promise<boolean>; set(key: string): Promise<void> };
   loadOwnText: () => Promise<OwnPageText[]>;
@@ -49,6 +53,14 @@ export function App({ deps }: { deps: AppDeps }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [lastCheck, setLastCheck] = useState<string | null>(null);
   const [iosHint, setIosHint] = useState(false);
+
+  const thumbs = useRef<ThumbService | null>(null);
+  useEffect(() => {
+    if (!data || !deps.thumbs) return;
+    const service = createThumbService({ ...data, store: deps.thumbs });
+    thumbs.current = service;
+    return () => { thumbs.current = null; service.dispose(); };
+  }, [data]);
 
   const reload = async () => {
     setData(await store.current());
