@@ -8,7 +8,7 @@ export interface ReturnStack {
   pop(): Place | null;
   peek(): Place | null;
   clear(): void;
-  /** Call when a page is opened: anything but a link or "back" starts a new chain. */
+  /** Call when a page is opened: landing on the last place ends that step, a fresh opening starts a new chain. */
   onEnter(p: Place, via?: Via): void;
 }
 
@@ -39,11 +39,10 @@ export function createReturnStack(storage: Pick<Storage, 'getItem' | 'setItem'>)
     peek,
     clear: () => write([]),
     onEnter(p, via) {
-      if (via) return;
       const top = peek();
-      // the system "Back" button lands on the place the last link was tapped on
+      // "back" (system or ours) lands on the place the last link was tapped on
       if (top && top.doc === p.doc && top.pdfPage === p.pdfPage) pop();
-      else write([]);
+      else if (!via) write([]);
     },
   };
 }

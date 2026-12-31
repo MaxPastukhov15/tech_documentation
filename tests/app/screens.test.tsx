@@ -242,7 +242,7 @@ describe('screens', () => {
     const button = await screen.findByText('‹ Вернуться к с. 12');
     await waitFor(() => expect(viewer.props!.initialPage).toBe(11));
     fireEvent.click(button);
-    await waitFor(() => expect(location.hash).toBe('#/view/2021/12?via=back'));
+    await waitFor(() => expect(location.hash).toBe('#/view/2021/12'));
     await waitFor(() => expect(viewer.props!.initialPage).toBe(12));
     expect(stored()).toEqual([]);
     expect(screen.queryByText(/Вернуться/)).toBeNull();
@@ -262,6 +262,36 @@ describe('screens', () => {
     sessionStorage.setItem('returnStack', JSON.stringify([{ doc: '2021', pdfPage: 11 }]));
     await open('#/view/2027/25?via=link');
     expect(screen.getByText('‹ Вернуться к 2.09 (2021)')).toBeTruthy();
+  });
+
+  it('return button and system back walk a 3-step chain', async () => {
+    const goto = (pdfPage: number) =>
+      viewer.props!.onLink!({ kind: 'goto', pdfPage, rect: [0, 0, 0.1, 0.1] });
+    const onPage = (n: number) => waitFor(() => expect(viewer.props!.initialPage).toBe(n));
+    await open('#/view/2021/11');
+    goto(12);
+    await screen.findByText('‹ Вернуться к 2.09');
+    await onPage(12);
+    goto(13);
+    const button = await screen.findByText('‹ Вернуться к с. 12');
+    await onPage(13);
+    fireEvent.click(button);
+    expect(await screen.findByText('‹ Вернуться к 2.09')).toBeTruthy();
+    await onPage(12);
+    expect(location.hash).toBe('#/view/2021/12');
+    history.back(); // the system "Back"
+    await waitFor(() => expect(screen.queryByText(/Вернуться/)).toBeNull());
+    await onPage(11);
+    expect(location.hash).toBe('#/view/2021/11');
+    expect(stored()).toEqual([]);
+  });
+
+  it('return without an app history entry replaces the URL', async () => {
+    sessionStorage.setItem('returnStack', JSON.stringify([{ doc: '2021', pdfPage: 11 }]));
+    await open('#/view/2027/25?via=link');
+    fireEvent.click(screen.getByText('‹ Вернуться к 2.09 (2021)'));
+    await waitFor(() => expect(location.hash).toBe('#/view/2021/11?via=back'));
+    expect(stored()).toEqual([]);
   });
 
   it('opening from search starts a new chain', async () => {
