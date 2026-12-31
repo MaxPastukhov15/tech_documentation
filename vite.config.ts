@@ -7,7 +7,9 @@ export default defineConfig({
   plugins: [
     preact(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // a new version waits until the user taps «Обновить»; registered in main.tsx (appUpdate.ts)
+      registerType: 'prompt',
+      injectRegister: false,
       // catalog data (data/**) is NOT precached: catalogStore downloads it into IndexedDB
       includeAssets: ['icons/*.png', 'icons/*.svg'],
       manifest: {
