@@ -10,8 +10,12 @@ import { openDB, type IDBPDatabase } from 'idb';
  *  - ownText:   out-of-line keys (extracted text per own file id)
  *  - thumbs:    out-of-line keys (page preview images); added in version 2
  */
-export function openDb(name = 'catalog-viewer'): Promise<IDBPDatabase> {
-  return openDB(name, 2, {
+/** `onBlocked`: an older version of the app, open elsewhere, holds the upgrade back. */
+export function openDb(name = 'catalog-viewer', onBlocked?: () => void): Promise<IDBPDatabase> {
+  const opening: Promise<IDBPDatabase> = openDB(name, 2, {
+    blocked: () => onBlocked?.(),
+    // a newer version wants to upgrade: let it
+    blocking: () => { opening.then(db => db.close()); },
     upgrade(db, oldVersion) {
       if (oldVersion < 1) {
         db.createObjectStore('kv');
@@ -24,4 +28,5 @@ export function openDb(name = 'catalog-viewer'): Promise<IDBPDatabase> {
       if (oldVersion < 2) db.createObjectStore('thumbs');
     },
   });
+  return opening;
 }

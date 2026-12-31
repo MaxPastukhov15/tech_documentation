@@ -85,7 +85,7 @@ function PreviewHost({ blob, pdfCache, target, onClose }:
       (async () => {
         if (!blob) throw new Error('no file');
         const d = await pdfCache.get(blob);
-        if (alive && attempt === latest) setDoc(d);
+        if (alive && attempt === latest) { setDoc(d); setError(''); }
       })().catch(() => { if (alive && attempt === latest) setError('Не удалось открыть файл'); });
     };
     load();

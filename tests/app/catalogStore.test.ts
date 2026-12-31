@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect } from 'vite-plus/test';
+import { describe, it, expect, vi } from 'vite-plus/test';
+import { createHash } from 'node:crypto';
 import { openDB } from 'idb';
 import { openDb } from '../../src/app/db';
 import { createCatalogStore } from '../../src/app/catalogStore';
@@ -176,6 +177,99 @@ describe('catalogStore', () => {
     const s = makeServer('v1', '2027-01-01T00:00:00Z');
     expect(await store.checkForUpdate('/', s.fetchFn)).toBe('updated');
     expect(s.pdfCalls()).toEqual(['/data/2027-bbb.pdf']);
+  });
+
+  it('writes each download once, without staged copies', async () => {
+    const { store } = await freshStore();
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    await store.checkForUpdate('/', makeServer('v1', '2027-01-01T00:00:00Z').fetchFn);
+    const keys = put.mock.calls.map(c => String(c[1]));
+    put.mockRestore();
+    expect(keys.filter(k => k.startsWith('staged:'))).toEqual([]);
+    expect(keys.filter(k => k.startsWith('pdf:'))).toEqual(['pdf:aaa', 'pdf:bbb']);
+  });
+
+  const pdfBytes = (size: number) => new Uint8Array(size).fill(7); // what the fake server sends
+  const hashOf = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+
+  it('migration reuses the old 2027 pdf when its hash matches', async () => {
+    const { db, store } = await freshStore();
+    await seedOldStore(db);
+    await db.put('blobs', new Blob([pdfBytes(120)]), 'catalog:pdf');
+    const hash = hashOf(pdfBytes(120));
+    const s = makeServer('v1', '2027-01-01T00:00:00Z', { docs: [{ id: '2021', hash: 'aaa' }, { id: '2027', hash, size: 120 }] });
+    expect(await store.checkForUpdate('/', s.fetchFn)).toBe('updated');
+    expect(s.pdfCalls()).toEqual(['/data/2021-aaa.pdf']);
+    expect(await blobKeys(db)).toEqual(['catalog:json', `pdf:${hash}`, 'pdf:aaa'].sort());
+    expect((await store.current())?.pdfs['2027'].size).toBe(120);
+    expect(await store.hasLegacyCatalog()).toBe(false);
+  });
+
+  /** A device with the old 2027 file and a server whose new 2027 file is the same. */
+  async function sameOld2027() {
+    const { db, store } = await freshStore();
+    await seedOldStore(db);
+    await db.put('blobs', new Blob([pdfBytes(120)]), 'catalog:pdf');
+    const hash = hashOf(pdfBytes(120));
+    const server = makeServer('v1', '2027-01-01T00:00:00Z', { docs: [{ id: '2027', hash, size: 120 }] });
+    return { db, store, server, hash };
+  }
+
+  it('migration stores a new copy of the reused pdf, not the blob read from the database', async () => {
+    const { store, server, hash } = await sameOld2027();
+    const read = vi.spyOn(Blob.prototype, 'arrayBuffer');
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    expect(await store.checkForUpdate('/', server.fetchFn)).toBe('updated');
+    const old = read.mock.contexts[0];
+    const written = put.mock.calls.find(c => c[1] === `pdf:${hash}`)![0] as Blob;
+    read.mockRestore();
+    put.mockRestore();
+    expect(written).toBeInstanceOf(Blob);
+    expect(written).not.toBe(old);
+    expect(written.size).toBe(120);
+    expect(server.pdfCalls()).toEqual([]);
+  });
+
+  it('migration downloads when the old pdf cannot be read', async () => {
+    const { store, server, hash } = await sameOld2027();
+    const read = vi.spyOn(Blob.prototype, 'arrayBuffer').mockRejectedValueOnce(new Error('NotReadableError'));
+    const result = await store.checkForUpdate('/', server.fetchFn);
+    read.mockRestore();
+    expect(result).toBe('updated');
+    expect(server.pdfCalls()).toEqual([`/data/2027-${hash}.pdf`]);
+    expect((await store.current())?.pdfs['2027'].size).toBe(120);
+  });
+
+  it('migration downloads when old pdf hash differs', async () => {
+    const { db, store } = await freshStore();
+    await seedOldStore(db);
+    await db.put('blobs', new Blob([new Uint8Array(120)]), 'catalog:pdf');
+    const hash = hashOf(pdfBytes(120));
+    const s = makeServer('v1', '2027-01-01T00:00:00Z', { docs: [{ id: '2027', hash, size: 120 }] });
+    expect(await store.checkForUpdate('/', s.fetchFn)).toBe('updated');
+    expect(s.pdfCalls()).toEqual([`/data/2027-${hash}.pdf`]);
+  });
+
+  it('migration downloads when the hash cannot be computed', async () => {
+    const { db, store } = await freshStore();
+    await seedOldStore(db);
+    await db.put('blobs', new Blob([pdfBytes(120)]), 'catalog:pdf');
+    const hash = hashOf(pdfBytes(120));
+    const s = makeServer('v1', '2027-01-01T00:00:00Z', { docs: [{ id: '2027', hash, size: 120 }] });
+    vi.stubGlobal('crypto', {}); // not a secure context
+    const result = await store.checkForUpdate('/', s.fetchFn);
+    vi.unstubAllGlobals();
+    expect(result).toBe('updated');
+    expect(s.pdfCalls()).toHaveLength(1);
+  });
+
+  it('knows about a catalog left by the single-PDF app until the new one is installed', async () => {
+    const { db, store } = await freshStore();
+    expect(await store.hasLegacyCatalog()).toBe(false);
+    await seedOldStore(db);
+    expect(await store.hasLegacyCatalog()).toBe(true);
+    await store.checkForUpdate('/', makeServer('v1', '2027-01-01T00:00:00Z').fetchFn);
+    expect(await store.hasLegacyCatalog()).toBe(false);
   });
 
   it('old-format manifest is failed, not offline', async () => {

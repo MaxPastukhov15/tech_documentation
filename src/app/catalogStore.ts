@@ -10,20 +10,27 @@ export interface CatalogStore {
   pendingNotice(): Promise<string | null>;
   ackNotice(): Promise<void>;
   lastCheck(): Promise<string | null>;
+  /** The single-PDF app's catalog is still stored: the new one is not installed yet. */
+  hasLegacyCatalog(): Promise<boolean>;
 }
 
 /*
  * Keys. kv: 'active' (version string), 'notice' (publishedAt ISO), 'lastCheck' (ISO).
- * blobs: active 'catalog:json' and 'pdf:<hash>'; staged downloads 'staged:json' / 'staged:pdf:<hash>'.
- * Only PDFs whose hash is not stored yet are downloaded. The switch is one readwrite
- * transaction over kv+blobs: new PDFs are written, PDFs outside the new set (and the
- * single-PDF app's 'catalog:pdf') are deleted, staged keys are deleted, kv is updated.
+ * blobs: 'catalog:json' and 'pdf:<hash>'. 'staged:*' keys are leftovers of older app versions.
+ * Only PDFs whose hash is not stored yet are downloaded ('catalog:pdf' of the single-PDF app
+ * counts if its content matches). Downloads are checked in memory and written once, so the
+ * storage never holds two copies. The switch is one readwrite transaction over kv+blobs:
+ * new PDFs are written, PDFs outside the new set and 'catalog:pdf' are deleted, kv is updated.
  */
 const ACTIVE_JSON = 'catalog:json';
 const OLD_PDF = 'catalog:pdf';
-const STAGED_JSON = 'staged:json';
 const pdfKey = (hash: string) => `pdf:${hash}`;
-const stagedPdfKey = (hash: string) => `staged:pdf:${hash}`;
+
+/** The same short hash the catalog build gives a PDF. Throws where it cannot be computed (not https). */
+async function shortHash(bytes: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest, 0, 6), b => b.toString(16).padStart(2, '0')).join('');
+}
 
 function joinUrl(base: string, path: string): string {
   return base.replace(/\/+$/, '') + '/' + path.replace(/^\/+/, '');
@@ -87,15 +94,26 @@ export function createCatalogStore(db: IDBPDatabase): CatalogStore {
       if (manifest.version === active && (await current())) return 'up-to-date';
 
       const stored = new Set(await blobKeys());
-      const missing = manifest.pdfs.filter(p => !stored.has(pdfKey(p.hash)));
+      let missing = manifest.pdfs.filter(p => !stored.has(pdfKey(p.hash)));
+      // the single-PDF app's file may be one of the new ones: no need to download it again
+      let reused: { hash: string; blob: Blob } | undefined;
+      try {
+        const old = (await db.get('blobs', OLD_PDF)) as Blob | undefined;
+        if (old && missing.some(p => p.bytes === old.size)) {
+          const bytes = await old.arrayBuffer();
+          const hash = await shortHash(bytes);
+          if (missing.some(p => p.bytes === old.size && p.hash === hash)) {
+            // a copy in memory: WebKit may fail to store a Blob it has read from IndexedDB
+            reused = { hash, blob: new Blob([bytes], { type: old.type }) };
+            missing = missing.filter(p => p.hash !== hash);
+          }
+        }
+      } catch {
+        // the old file is only a shortcut: download instead
+      }
       const [jsonBlob, ...pdfBlobs] = await Promise.all(
         [manifest.catalogFile, ...missing.map(p => p.file)].map(file => download(baseUrl, fetchFn, file)),
       );
-      const stage = db.transaction('blobs', 'readwrite');
-      stage.store.put(jsonBlob, STAGED_JSON);
-      missing.forEach((p, i) => stage.store.put(pdfBlobs[i], stagedPdfKey(p.hash)));
-      await stage.done;
-
       if (missing.some((p, i) => pdfBlobs[i].size !== p.bytes)) throw new Error('pdf size mismatch');
       const parsed = JSON.parse(await jsonBlob.text()) as CatalogData;
       if (parsed.version !== manifest.version) throw new Error('catalog version mismatch');
@@ -105,16 +123,16 @@ export function createCatalogStore(db: IDBPDatabase): CatalogStore {
       const tx = db.transaction(['kv', 'blobs'], 'readwrite');
       const blobs = tx.objectStore('blobs');
       for (const key of (await blobs.getAllKeys()) as string[]) {
-        if (key === OLD_PDF || key.startsWith('staged:') || (key.startsWith('pdf:') && !keep.has(key))) blobs.delete(key);
+        if (key === OLD_PDF || (key.startsWith('pdf:') && !keep.has(key))) blobs.delete(key);
       }
       blobs.put(jsonBlob, ACTIVE_JSON);
+      if (reused) blobs.put(reused.blob, pdfKey(reused.hash));
       missing.forEach((p, i) => blobs.put(pdfBlobs[i], pdfKey(p.hash)));
       tx.objectStore('kv').put(manifest.version, 'active');
       if (active !== undefined) tx.objectStore('kv').put(manifest.publishedAt, 'notice');
       await tx.done;
       return 'updated';
     } catch (e) {
-      try { await clearStaged(); } catch { /* ignore */ }
       return e instanceof TypeError ? 'offline' : 'failed';
     }
   }
@@ -131,6 +149,9 @@ export function createCatalogStore(db: IDBPDatabase): CatalogStore {
     },
     async ackNotice() {
       await db.delete('kv', 'notice');
+    },
+    async hasLegacyCatalog() {
+      return (await db.getKey('blobs', OLD_PDF)) !== undefined;
     },
     async lastCheck() {
       return ((await db.get('kv', 'lastCheck')) as string | undefined) ?? null;

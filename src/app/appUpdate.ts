@@ -89,7 +89,13 @@ export function createAppUpdate({ register, flags, reload = () => location.reloa
       // The plugin reloads only for workers it saw itself and on pages that had a controller,
       // so watch the worker here. updateSW only sends SKIP_WAITING.
       worker?.addEventListener('statechange', () => { if (worker.state === 'activated') reloadOnce(); });
-      await updateSW(true);
+      try {
+        await updateSW(true);
+      } catch (e) {
+        // a later start must not report an update that did not happen
+        try { await flags.clear(UPDATED_FLAG); } catch { /* ignore */ }
+        throw e;
+      }
     },
     async consumeUpdatedFlag() {
       if (!(await flags.get(UPDATED_FLAG))) return false;
