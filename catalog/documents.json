@@ -1,0 +1,4 @@
+[
+  { "id": "2021", "title": "Обзор профильных систем 2021", "file": "obzor-2021.pdf", "layout": "obzor", "overrides": "overrides-2021.json" },
+  { "id": "2027", "title": "Каталог 2027", "file": "catalog.pdf", "layout": "ivaper", "overrides": "overrides.json" }
+]

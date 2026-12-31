@@ -1,18 +1,22 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildCatalog } from '../src/parser/buildCatalog';
+import { buildCatalogSet, type DocInput } from '../src/parser/buildCatalogSet';
 import type { Overrides } from '../src/parser/overrides';
-import type { Manifest } from '../src/parser/types';
+import type { DocSource, Manifest } from '../src/parser/types';
+
+function readInput(source: DocSource): DocInput {
+  const overridesPath = join('catalog', source.overrides);
+  const overrides: Overrides = existsSync(overridesPath) ? JSON.parse(readFileSync(overridesPath, 'utf8')) : {};
+  return { source, pdf: new Uint8Array(readFileSync(join('catalog', source.file))), overrides };
+}
 
 async function main(): Promise<number> {
   const outIdx = process.argv.indexOf('--out');
   const out = outIdx >= 0 ? process.argv[outIdx + 1] : 'public';
-  const pdf = new Uint8Array(readFileSync('catalog/catalog.pdf'));
-  const overrides: Overrides = existsSync('catalog/overrides.json')
-    ? JSON.parse(readFileSync('catalog/overrides.json', 'utf8'))
-    : {};
+  const sources: DocSource[] = JSON.parse(readFileSync('catalog/documents.json', 'utf8'));
+  const inputs = sources.map(readInput);
 
-  const { catalog, issues } = await buildCatalog(pdf, overrides, new Date());
+  const { catalog, issues } = await buildCatalogSet(inputs, new Date());
   for (const i of issues) console.log(`${i.level === 'error' ? 'ОШИБКА' : 'Предупреждение'}: ${i.message}`);
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (summary && issues.length > 0) {
@@ -27,13 +31,13 @@ async function main(): Promise<number> {
     version: catalog.version,
     publishedAt: catalog.publishedAt,
     catalogFile,
-    pdfFile: catalog.pdfFile,
-    pdfBytes: pdf.byteLength,
+    pdfs: catalog.documents.map(d => ({ doc: d.id, file: d.pdfFile, bytes: d.pdfBytes, hash: d.pdfHash })),
   };
   writeFileSync(join(dir, catalogFile), JSON.stringify(catalog));
-  writeFileSync(join(dir, catalog.pdfFile), pdf);
+  catalog.documents.forEach((d, i) => writeFileSync(join(dir, d.pdfFile), inputs[i].pdf));
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
-  console.log(`Каталог ${catalog.version}: ${catalog.pages.length} стр., ${catalog.articles.length} артикулов -> ${dir}`);
+  const pages = catalog.documents.map(d => `${d.id} ${d.pages.length} стр.`).join(', ');
+  console.log(`Каталог ${catalog.version}: ${pages}; ${catalog.articles.length} артикулов`);
   return 0;
 }
 

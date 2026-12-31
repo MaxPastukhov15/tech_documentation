@@ -1,4 +1,4 @@
-import type { Article, BuildIssue, PageInfo, PageText, TextItem } from './types';
+import type { DocArticle, BuildIssue, PageInfo, PageText, TextItem } from './types';
 
 export interface IndexRecord { id: string; name: string; printedPage: string }
 export interface ScannedArticle { id: string; name: string }
@@ -231,7 +231,7 @@ export function mergeArticles(
   index: IndexRecord[],
   scanned: Map<number, ScannedArticle[]>,
   pages: PageInfo[],
-): { articles: Article[]; issues: BuildIssue[]; unmapped: BuildIssue[] } {
+): { articles: DocArticle[]; issues: BuildIssue[]; unmapped: BuildIssue[] } {
   const issues: BuildIssue[] = [];
   // index records whose printed page does not exist in the document (subset of `issues`)
   const unmapped: BuildIssue[] = [];
@@ -256,7 +256,7 @@ export function mergeArticles(
   const byId = new Map<string, IndexRecord[]>();
   for (const r of index) byId.set(r.id, [...(byId.get(r.id) ?? []), r]);
 
-  const articles: Article[] = [];
+  const articles: DocArticle[] = [];
   const build = (id: string, name: string, mapped: number[]): void => {
     const pdfPage = Math.min(...mapped);
     const also = new Set<number>([...mapped, ...(scanPages.get(id) ?? []), ...(refPages.get(id) ?? [])]);

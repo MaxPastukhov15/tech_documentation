@@ -1,4 +1,4 @@
-import type { Article, BuildIssue, PageInfo, SystemId, TileId } from './types';
+import type { DocArticle, BuildIssue, PageInfo, SystemId, TileId } from './types';
 
 export interface Overrides {
   layout?: 'ivaper' | 'generic';
@@ -11,9 +11,9 @@ export interface Overrides {
 
 export function applyOverrides(
   pages: PageInfo[],
-  articles: Article[],
+  articles: DocArticle[],
   o: Overrides,
-): { pages: PageInfo[]; articles: Article[]; issues: BuildIssue[] } {
+): { pages: PageInfo[]; articles: DocArticle[]; issues: BuildIssue[] } {
   const issues: BuildIssue[] = [];
   const warn = (message: string): void => { issues.push({ level: 'warning', message }); };
 

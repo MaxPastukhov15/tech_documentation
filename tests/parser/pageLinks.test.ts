@@ -3,8 +3,8 @@ import { beforeAll, describe, expect, it } from 'vite-plus/test';
 import { extractPages } from '../../src/parser/extract';
 import { parseIvaperDoc } from '../../src/parser/ivaperDoc';
 import { parseObzorDoc } from '../../src/parser/obzorDoc';
-import { findPageLinks, resolveArticleLink, type ArticleHomes } from '../../src/parser/pageLinks';
-import type { DocArticle, PageLink, PageText, ParsedDoc, PdfLinkAnnot, TextItem } from '../../src/parser/types';
+import { articleHomesOf, findPageLinks, resolveArticleLink, type ArticleHomes } from '../../src/parser/pageLinks';
+import type { PageLink, PageText, ParsedDoc, PdfLinkAnnot, TextItem } from '../../src/parser/types';
 
 /** A 1000x1000 page with 10 pt per character; rows are [y, text, x?]. */
 const page = (pdfPage: number, ...rows: [number, string, number?][]): PageText => ({
@@ -133,18 +133,9 @@ describe('real documents', () => {
       const parsed = id === '2021' ? parseObzorDoc(pages, links, {}) : parseIvaperDoc(pages, {});
       docs.push({ id, texts: pages, links, parsed });
     }
-    // Full ids first, so "3005" stays the plain article even when "3005 EURO" also has that number.
-    for (const keys of [(a: DocArticle) => [a.id], (a: DocArticle) => a.numbers]) {
-      for (const d of docs) {
-        for (const a of d.parsed.articles.filter(x => x.numbers.length > 0)) {
-          for (const key of keys(a)) {
-            const entry = real.get(key) ?? { articleId: a.id, homes: [] };
-            if (!entry.homes.some(h => h.doc === d.id)) entry.homes.push({ doc: d.id, pdfPage: a.pdfPage });
-            real.set(key, entry);
-          }
-        }
-      }
-    }
+    // Unmerged on purpose: one entry per document keeps each document's own article order.
+    const all = docs.flatMap(d => d.parsed.articles.map(({ id, numbers, ...at }) => ({ id, numbers, locations: [{ doc: d.id, ...at }] })));
+    for (const [key, entry] of articleHomesOf(all, ['2021', '2027'])) real.set(key, entry);
     for (const d of docs) {
       for (const p of d.texts) found.push({ doc: d.id, page: p, links: findPageLinks(d.id, p, d.links, real, []) });
     }
