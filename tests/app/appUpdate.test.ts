@@ -144,6 +144,14 @@ describe('appUpdate', () => {
     expect(updateSW).toHaveBeenCalledWith(true);
   });
 
+  it('a failed update does not leave the flag behind', async () => {
+    const { app, registration, updateSW } = setup();
+    registration.waiting = fakeWorker('installed');
+    updateSW.mockRejectedValue(new Error('boom'));
+    await expect(app.apply()).rejects.toThrow('boom');
+    expect(await app.consumeUpdatedFlag()).toBe(false);
+  });
+
   it('found by check() only, then apply reloads once the worker is active', async () => {
     const { app, options, registration, reload } = setup();
     const worker = fakeWorker('installed');

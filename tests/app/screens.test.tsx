@@ -76,6 +76,7 @@ function makeDeps(over: {
     pendingNotice: vi.fn(async () => over.notice ?? null),
     ackNotice: vi.fn(async () => {}),
     lastCheck: vi.fn(async () => null),
+    hasLegacyCatalog: vi.fn(async () => false),
   };
   const userStore = {
     addBookmark: vi.fn(async () => {}), removeBookmark: vi.fn(async () => {}),
@@ -193,6 +194,33 @@ describe('pdf memory', () => {
     expect(pdf.load).toHaveBeenCalledTimes(1);
   });
 
+  it('the viewer recovers when a later reopen succeeds', async () => {
+    await openViewer();
+    await rest();
+    await rest();
+    act(() => show('hidden'));
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(1));
+    pdf.load.mockImplementationOnce(async () => { throw new Error('нет памяти'); });
+    act(() => show('visible'));
+    await screen.findByText('нет памяти');
+    viewer.props = null;
+    act(() => show('visible'));
+    await waitFor(() => expect(viewer.props).not.toBeNull());
+    expect(screen.queryByText('нет памяти')).toBeNull();
+  });
+
+  it('thumbnails made while the app is hidden wait', async () => {
+    const { service } = fakeThumbs();
+    const { deps } = withThumbs();
+    show('hidden');
+    render(<App deps={deps} />);
+    await screen.findByRole('searchbox');
+    await rest();
+    expect(paused(service)).toBe(true);
+    act(() => show('visible'));
+    expect(paused(service)).toBe(false);
+  });
+
   it('leaving viewer closes a document after more than 20 rendered pages', async () => {
     await openViewer();
     renderPages(21);
@@ -239,6 +267,14 @@ describe('screens', () => {
     const { deps } = makeDeps({ current: null, check: 'offline' });
     render(<App deps={deps} />);
     expect(await screen.findByText(/Каталог ещё не загружен\. Подключитесь к интернету/)).toBeTruthy();
+  });
+
+  it('says the catalog is being updated when the previous one is still stored', async () => {
+    const { deps, catalogStore } = makeDeps({ current: null, check: 'offline' });
+    catalogStore.hasLegacyCatalog.mockResolvedValue(true);
+    render(<App deps={deps} />);
+    expect(await screen.findByText('Каталог обновляется до новой версии — подключитесь к интернету')).toBeTruthy();
+    expect(screen.queryByText(/Каталог ещё не загружен/)).toBeNull();
   });
 
   it('search hit links to its document', async () => {
@@ -662,6 +698,21 @@ describe('screens', () => {
     expect(screen.queryByText(/Вернуться/)).toBeNull();
   });
 
+  it('an open preview recovers when a later reopen succeeds', async () => {
+    fakeThumbs();
+    const row = await openSection();
+    await hold(row);
+    await screen.findByTestId('pdf-page');
+    act(() => show('hidden'));
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(1));
+    pdf.load.mockImplementationOnce(async () => { throw new Error('нет памяти'); });
+    act(() => show('visible'));
+    await screen.findByText('Не удалось открыть файл');
+    act(() => show('visible'));
+    expect(await screen.findByTestId('pdf-page')).toBeTruthy();
+    expect(screen.queryByText('Не удалось открыть файл')).toBeNull();
+  });
+
   it('an open preview re-opens its document after the background', async () => {
     fakeThumbs();
     const row = await openSection();
@@ -725,6 +776,17 @@ describe('app update', () => {
     expect(screen.queryByLabelText('Закрыть')).toBeNull();
     fireEvent.click(applyButton()!);
     expect(fake.appUpdate.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('no banner while the first catalog download runs', async () => {
+    const fake = fakeAppUpdate();
+    const made = makeDeps({ current: null });
+    made.catalogStore.checkForUpdate.mockReturnValue(new Promise(() => {}));
+    made.deps.appUpdate = fake.appUpdate;
+    render(<App deps={made.deps} />);
+    await screen.findByText('Загружаем каталог (около 40 МБ)…');
+    await fake.found();
+    expect(screen.queryByText(BANNER)).toBeNull();
   });
 
   it('the banner is on the home screen only', async () => {

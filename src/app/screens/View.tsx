@@ -32,6 +32,7 @@ function usePdf(
           if (attempt !== latest) return;
           opened = d;
           setDoc(d); // the same document as before changes nothing
+          setError(''); // an earlier attempt may have failed
         })
         .catch(e => { if (alive && attempt === latest) setError(e instanceof Error ? e.message : 'Не удалось открыть файл'); });
     };
