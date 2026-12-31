@@ -3,6 +3,7 @@ import type { CatalogData } from '../parser/types';
 import type { CatalogStore } from './catalogStore';
 import type { UserStore } from './userStore';
 import type { ThumbStore } from './thumbs/thumbStore';
+import type { AppUpdate } from './appUpdate';
 import { createThumbService, type ThumbService } from './thumbs/thumbService';
 import { ThumbContext } from './thumbs/Thumb';
 import { PreviewProvider } from './preview/PreviewOverlay';
@@ -22,7 +23,13 @@ export interface AppDeps {
   /** Without it no page thumbnails are made. */
   thumbs?: ThumbStore;
   baseUrl: string;
-  flags: { get(key: string): Promise<boolean>; set(key: string): Promise<void> };
+  /** Without it new app versions are not looked for. */
+  appUpdate?: AppUpdate;
+  flags: {
+    get(key: string): Promise<boolean>;
+    set(key: string): Promise<void>;
+    clear(key: string): Promise<void>;
+  };
   loadOwnText: () => Promise<OwnPageText[]>;
   indexOwnFile: (id: string, onProgress: (done: number, total: number) => void) => Promise<void>;
 }

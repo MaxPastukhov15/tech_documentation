@@ -1,6 +1,8 @@
 import { render } from 'preact';
+import { registerSW } from 'virtual:pwa-register';
 import { App, type AppDeps } from './app/App';
 import { openDb } from './app/db';
+import { createAppUpdate } from './app/appUpdate';
 import { createCatalogStore } from './app/catalogStore';
 import { createUserStore } from './app/userStore';
 import { indexOwnFile, loadOwnText } from './app/ownIndex';
@@ -9,15 +11,18 @@ import './app/styles.css';
 
 async function start() {
   const db = await openDb();
+  const flags: AppDeps['flags'] = {
+    get: async key => (await db.get('kv', key)) === true,
+    set: async key => { await db.put('kv', true, key); },
+    clear: async key => { await db.delete('kv', key); },
+  };
   const deps: AppDeps = {
     catalog: createCatalogStore(db),
     user: createUserStore(db),
     thumbs: createThumbStore(db),
     baseUrl: import.meta.env.BASE_URL,
-    flags: {
-      get: async key => (await db.get('kv', key)) === true,
-      set: async key => { await db.put('kv', true, key); },
-    },
+    flags,
+    appUpdate: createAppUpdate({ register: registerSW, flags }),
     loadOwnText: () => loadOwnText(db),
     indexOwnFile: (id, onProgress) => indexOwnFile(db, id, onProgress),
   };

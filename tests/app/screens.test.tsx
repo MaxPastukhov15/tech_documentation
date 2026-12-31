@@ -79,7 +79,7 @@ function makeDeps(over: {
     catalog: catalogStore as unknown as CatalogStore,
     user: userStore as unknown as UserStore,
     baseUrl: './',
-    flags: { get: async () => false, set: async () => {} },
+    flags: { get: async () => false, set: async () => {}, clear: async () => {} },
     loadOwnText: async () => [],
     indexOwnFile: async () => {},
   };
