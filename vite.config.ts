@@ -11,7 +11,7 @@ export default defineConfig({
       // catalog data (data/**) is NOT precached: catalogStore downloads it into IndexedDB
       includeAssets: ['icons/*.png', 'icons/*.svg'],
       manifest: {
-        name: 'Каталог IVAPER 2027',
+        name: 'Каталог IVAPER',
         short_name: 'Каталог',
         display: 'standalone',
         lang: 'ru',
