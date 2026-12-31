@@ -41,6 +41,8 @@ const RESULT_TEXT: Record<string, string> = {
 export function App({ deps }: { deps: AppDeps }) {
   const { catalog: store, user, baseUrl } = deps;
   const [route, setRoute] = useState<Route>(() => parseHash(location.hash));
+  // counts navigations: a link may lead to the URL the viewer was opened with, and it must still reopen
+  const [nav, setNav] = useState(0);
   const [data, setData] = useState<Loaded>(null);
   const [ready, setReady] = useState(false);
   const [checking, setChecking] = useState(true);
@@ -67,7 +69,7 @@ export function App({ deps }: { deps: AppDeps }) {
   };
 
   useEffect(() => {
-    const onHash = () => setRoute(parseHash(location.hash));
+    const onHash = () => { setRoute(parseHash(location.hash)); setNav(n => n + 1); };
     const onOnline = () => { check().catch(() => {}); };
     window.addEventListener('hashchange', onHash);
     window.addEventListener('online', onOnline);
@@ -114,7 +116,7 @@ export function App({ deps }: { deps: AppDeps }) {
       case 'view':
         return (
           <CatalogView
-            key={`${route.doc}:${route.pdfPage}:${route.hl ?? ''}`}
+            key={nav}
             catalog={cat} pdfs={data.pdfs} doc={route.doc} pdfPage={route.pdfPage}
             hl={route.hl} via={route.via} user={user}
           />

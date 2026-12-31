@@ -4,7 +4,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/pr
 
 const viewer = vi.hoisted(() => ({ props: null as null | import('../../src/app/viewer/Viewer').ViewerProps }));
 vi.mock('../../src/app/viewer/Viewer', () => ({
-  Viewer: (p: import('../../src/app/viewer/Viewer').ViewerProps) => { viewer.props = p; return null; },
+  Viewer: (p: import('../../src/app/viewer/Viewer').ViewerProps) => { viewer.props = p; return <>{p.footer}</>; },
 }));
 vi.mock('../../src/app/pdf', () => ({ loadPdf: vi.fn(async () => ({ loadingTask: { destroy: () => {} } })) }));
 
@@ -73,7 +73,7 @@ function makeDeps(over: {
   return { deps, catalogStore, userStore };
 }
 
-beforeEach(() => { location.hash = '#/'; });
+beforeEach(() => { location.hash = '#/'; sessionStorage.clear(); });
 afterEach(cleanup);
 
 describe('screens', () => {
@@ -222,5 +222,52 @@ describe('screens', () => {
     expect(userStore.pushRecent).toHaveBeenLastCalledWith(
       { source: 'catalog', doc: '2021', printed: undefined, pdfPage: 12 }, 'с. 12',
     );
+  });
+
+  const stored = () => JSON.parse(sessionStorage.getItem('returnStack') ?? '[]');
+  const link = { kind: 'article', articleId: '3486', rect: [0, 0, 0.1, 0.1] } as const;
+  const open = async (hash: string) => {
+    location.hash = hash;
+    viewer.props = null;
+    render(<App deps={makeDeps().deps} />);
+    await waitFor(() => expect(viewer.props).not.toBeNull());
+  };
+
+  it('tapping article link pushes current page and navigates with via=link', async () => {
+    await open('#/view/2021/12');
+    expect(viewer.props!.linksOf!(12)).toEqual([]);
+    viewer.props!.onLink!({ ...link, rect: [...link.rect] });
+    expect(location.hash).toBe('#/view/2021/11?hl=3486&via=link');
+    expect(stored()).toEqual([{ doc: '2021', pdfPage: 12 }]);
+    const button = await screen.findByText('‹ Вернуться к с. 12');
+    await waitFor(() => expect(viewer.props!.initialPage).toBe(11));
+    fireEvent.click(button);
+    await waitFor(() => expect(location.hash).toBe('#/view/2021/12?via=back'));
+    await waitFor(() => expect(viewer.props!.initialPage).toBe(12));
+    expect(stored()).toEqual([]);
+    expect(screen.queryByText(/Вернуться/)).toBeNull();
+  });
+
+  it('returns to the page where the link was tapped after swiping', async () => {
+    await open('#/view/2021/11');
+    viewer.props!.onPageChange(12);
+    viewer.props!.onLink!({ kind: 'goto', pdfPage: 11, rect: [0, 0, 0.1, 0.1] });
+    expect(location.hash).toBe('#/view/2021/11?via=link');
+    expect(stored()).toEqual([{ doc: '2021', pdfPage: 12 }]);
+    expect(await screen.findByText('‹ Вернуться к с. 12')).toBeTruthy();
+    await waitFor(() => expect(viewer.props!.initialPage).toBe(11));
+  });
+
+  it('return label names the other document', async () => {
+    sessionStorage.setItem('returnStack', JSON.stringify([{ doc: '2021', pdfPage: 11 }]));
+    await open('#/view/2027/25?via=link');
+    expect(screen.getByText('‹ Вернуться к 2.09 (2021)')).toBeTruthy();
+  });
+
+  it('opening from search starts a new chain', async () => {
+    sessionStorage.setItem('returnStack', JSON.stringify([{ doc: '2021', pdfPage: 11 }]));
+    await open('#/view/2027/25?hl=3486');
+    expect(stored()).toEqual([]);
+    expect(screen.queryByText(/Вернуться/)).toBeNull();
   });
 });
