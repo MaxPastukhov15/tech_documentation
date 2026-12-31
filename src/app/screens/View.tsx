@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import type { CatalogData, PageLink } from '../../parser/types';
 import { articleHomesOf, resolveArticleLink, type ArticleHomes } from '../../parser/pageLinks';
 import { loadPdf, type PDFDocumentProxy } from '../pdf';
@@ -7,6 +7,7 @@ import type { Target, UserStore } from '../userStore';
 import { viewHref, type Via } from '../router';
 import { createReturnStack } from '../viewer/returnStack';
 import { pageLabel } from '../labels';
+import { holdThumbs, ThumbContext } from '../thumbs/Thumb';
 
 function usePdf(getBlob: () => Promise<Blob | null>, deps: unknown[]) {
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
@@ -27,6 +28,12 @@ function usePdf(getBlob: () => Promise<Blob | null>, deps: unknown[]) {
     return () => { alive = false; opened?.loadingTask.destroy(); };
   }, deps);
   return { doc, error };
+}
+
+/** The background thumbnail queue does not work while a viewer is open. */
+function useThumbsPaused() {
+  const thumbs = useContext(ThumbContext);
+  useEffect(() => (thumbs ? holdThumbs(thumbs) : undefined), [thumbs]);
 }
 
 function useToast() {
@@ -55,6 +62,7 @@ interface CatalogViewProps {
 }
 
 export function CatalogView({ catalog, pdfs, doc, pdfPage, hl, via, user }: CatalogViewProps) {
+  useThumbsPaused();
   const docInfo = catalog.documents.find(d => d.id === doc);
   const blob = pdfs[doc] ?? null;
   const { doc: pdf, error } = usePdf(async () => blob, [blob]);
@@ -151,6 +159,7 @@ export function CatalogView({ catalog, pdfs, doc, pdfPage, hl, via, user }: Cata
 interface OwnViewProps { fileId: string; pdfPage: number; user: UserStore }
 
 export function OwnView({ fileId, pdfPage, user }: OwnViewProps) {
+  useThumbsPaused();
   const { doc, error } = usePdf(() => user.getOwnFile(fileId), [fileId]);
   const [name, setName] = useState('');
   const { toast, show } = useToast();

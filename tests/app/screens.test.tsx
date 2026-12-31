@@ -1,12 +1,25 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
-import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/preact';
+import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/preact';
 
 const viewer = vi.hoisted(() => ({ props: null as null | import('../../src/app/viewer/Viewer').ViewerProps }));
 vi.mock('../../src/app/viewer/Viewer', () => ({
   Viewer: (p: import('../../src/app/viewer/Viewer').ViewerProps) => { viewer.props = p; return <>{p.footer}</>; },
 }));
-vi.mock('../../src/app/pdf', () => ({ loadPdf: vi.fn(async () => ({ loadingTask: { destroy: () => {} } })) }));
+const pdf = vi.hoisted(() => ({ destroy: vi.fn() }));
+vi.mock('../../src/app/pdf', () => ({
+  loadPdf: vi.fn(async () => ({
+    getPage: async () => ({ getViewport: () => ({ width: 595, height: 842 }) }),
+    loadingTask: { destroy: pdf.destroy },
+  })),
+}));
+vi.mock('../../src/app/viewer/PdfPage', () => ({
+  PdfPage: (p: { pdfPage: number; textLayer?: boolean; links?: unknown }) => (
+    <div data-testid="pdf-page" data-page={p.pdfPage} data-text={String(p.textLayer)} data-links={String(!!p.links)} />
+  ),
+}));
+const thumbs = vi.hoisted(() => ({ service: null as unknown }));
+vi.mock('../../src/app/thumbs/thumbService', () => ({ createThumbService: () => thumbs.service }));
 
 import { App, type AppDeps } from '../../src/app/App';
 import type { CatalogData } from '../../src/parser/types';
@@ -73,8 +86,35 @@ function makeDeps(over: {
   return { deps, catalogStore, userStore };
 }
 
-beforeEach(() => { location.hash = '#/'; sessionStorage.clear(); });
-afterEach(cleanup);
+function fakeThumbs(progress = { done: 0, total: 4 }) {
+  const ready = new Map<string, string>();
+  const listeners = new Set<() => void>();
+  const service = {
+    url: (doc: string, p: number) => ready.get(`${doc}:${p}`) ?? null,
+    want: vi.fn(), pause: vi.fn(), resume: vi.fn(), dispose: vi.fn(),
+    progress: () => progress,
+    subscribe: (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
+  };
+  thumbs.service = service;
+  const draw = (doc: string, p: number) => act(() => {
+    ready.set(`${doc}:${p}`, `blob:${doc}-${p}`);
+    listeners.forEach(cb => cb());
+  });
+  return { service, draw };
+}
+
+/** Deps of an app that makes thumbnails (with the service of fakeThumbs). */
+function withThumbs(over: Parameters<typeof makeDeps>[0] = {}) {
+  const made = makeDeps(over);
+  made.deps.thumbs = {} as NonNullable<AppDeps['thumbs']>;
+  return made;
+}
+
+const paused = (s: { pause: { mock: { calls: unknown[] } }; resume: { mock: { calls: unknown[] } } }) =>
+  s.pause.mock.calls.length > s.resume.mock.calls.length;
+
+beforeEach(() => { location.hash = '#/'; sessionStorage.clear(); history.replaceState(null, ''); thumbs.service = null; pdf.destroy.mockClear(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('screens', () => {
   it('shows offline-empty message', async () => {
@@ -200,8 +240,8 @@ describe('screens', () => {
       { id: 'b', title: 'старая', at: 1, target: { source: 'catalog', printed: '34', pdfPage: 26 } },
     ] as never);
     render(<App deps={deps} />);
-    expect((await screen.findByText('новая')).getAttribute('href')).toBe('#/view/2021/11?hl=3486');
-    expect(screen.getByText('старая').getAttribute('href')).toBe('#/view/2027/26');
+    expect((await screen.findByText('новая')).closest('a')!.getAttribute('href')).toBe('#/view/2021/11?hl=3486');
+    expect(screen.getByText('старая').closest('a')!.getAttribute('href')).toBe('#/view/2027/26');
   });
 
   it('viewer gets the page label, document tag and saves the document in targets', async () => {
@@ -292,6 +332,179 @@ describe('screens', () => {
     fireEvent.click(screen.getByText('‹ Вернуться к 2.09 (2021)'));
     await waitFor(() => expect(location.hash).toBe('#/view/2021/11?via=back'));
     expect(stored()).toEqual([]);
+  });
+
+  const rowAt = async (href: string) => {
+    await screen.findByRole('heading', { name: 'Штапик · IVAPER 70' });
+    return document.querySelector<HTMLAnchorElement>(`a.row[href="${href}"]`)!;
+  };
+  const press = (el: Element, type: string, x = 0, y = 0) =>
+    act(() => { el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y })); });
+  const hold = async (el: Element) => {
+    vi.useFakeTimers();
+    await press(el, 'pointerdown');
+    await act(() => { vi.advanceTimersByTime(500); });
+    vi.useRealTimers();
+  };
+  const openSection = async () => {
+    location.hash = '#/tile/shtapik/70';
+    // jsdom reports the navigation later (browsers do it at once): let it pass before the app listens
+    await new Promise(r => setTimeout(r, 20));
+    render(<App deps={withThumbs().deps} />);
+    return rowAt('#/view/2021/11');
+  };
+
+  it('section row shows placeholder then image', async () => {
+    const { service, draw } = fakeThumbs();
+    const row = await openSection();
+    const thumb = row.querySelector('.thumb')!;
+    expect(thumb.getAttribute('data-label')).toBe('2.09');
+    expect(thumb.querySelector('img')).toBeNull();
+    await waitFor(() => expect(service.want).toHaveBeenCalledWith('2021', 11, true));
+    await draw('2021', 11);
+    expect(thumb.querySelector('img')!.getAttribute('src')).toBe('blob:2021-11');
+    expect(thumb.hasAttribute('data-label')).toBe(false);
+  });
+
+  it('asks for rows in view bottom-up, so they are drawn top-down', async () => {
+    const seen: Element[] = [];
+    let report: (entries: unknown[]) => void = () => {};
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(cb: (entries: unknown[]) => void) { report = cb; }
+      observe(el: Element) { seen.push(el); }
+      unobserve() {}
+    });
+    const { service } = fakeThumbs();
+    await openSection();
+    await waitFor(() => expect(seen).toHaveLength(2));
+    expect(service.want).not.toHaveBeenCalled();
+    report(seen.map(target => ({ target, isIntersecting: true })));
+    expect(service.want.mock.calls).toEqual([['2021', 12, true], ['2021', 11, true]]);
+  });
+
+  it('long press opens preview, tap opens page', async () => {
+    const { service } = fakeThumbs();
+    const row = await openSection();
+    await hold(row);
+    const page = await screen.findByTestId('pdf-page');
+    expect([page.dataset.page, page.dataset.text, page.dataset.links]).toEqual(['11', 'false', 'false']);
+    expect(paused(service)).toBe(true);
+    expect(fireEvent.click(row)).toBe(false); // the click of the same press is swallowed
+    fireEvent.click(page); // a stray click without a new press does nothing
+    expect(location.hash).toBe('#/tile/shtapik/70');
+    await press(page, 'pointerdown');
+    fireEvent.click(page);
+    await waitFor(() => expect(location.hash).toBe('#/view/2021/11'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalled());
+  });
+
+  it('preview closes by a tap outside and by the system Back', async () => {
+    const { service } = fakeThumbs();
+    const row = await openSection();
+    for (const close of ['outside', 'back'] as const) {
+      pdf.destroy.mockClear();
+      await hold(row);
+      await screen.findByTestId('pdf-page');
+      if (close === 'outside') {
+        const dialog = screen.getByRole('dialog');
+        await press(dialog, 'pointerdown');
+        fireEvent.click(dialog);
+      } else {
+          history.back();
+      }
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(history.state?.preview).toBeUndefined()); // the extra entry is gone
+      expect(location.hash).toBe('#/tile/shtapik/70');
+      // effect cleanups run after the next paint
+      await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(paused(service)).toBe(false));
+    }
+  });
+
+  it('short tap navigates normally', async () => {
+    fakeThumbs();
+    const row = await openSection();
+    await press(row, 'pointerdown');
+    await press(row, 'pointerup');
+    fireEvent.click(row);
+    await waitFor(() => expect(location.hash).toBe('#/view/2021/11'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('move cancels long press', async () => {
+    fakeThumbs();
+    const row = await openSection();
+    vi.useFakeTimers();
+    await press(row, 'pointerdown', 10, 10);
+    await press(row, 'pointermove', 10, 30);
+    await act(() => { vi.advanceTimersByTime(1000); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('a scrolling list pauses thumbnail queue for 500 ms', async () => {
+    const { service } = fakeThumbs();
+    const row = await openSection();
+    await waitFor(() => expect(service.want).toHaveBeenCalled());
+    vi.useFakeTimers();
+    fireEvent.scroll(row.closest('main')!);
+    vi.advanceTimersByTime(400);
+    fireEvent.scroll(row.closest('main')!);
+    vi.advanceTimersByTime(499);
+    expect(paused(service)).toBe(true);
+    expect(service.pause).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(paused(service)).toBe(false);
+  });
+
+  it('search hits have thumbnails of their pages', async () => {
+    const { service } = fakeThumbs();
+    render(<App deps={withThumbs().deps} />);
+    fireEvent.input(await screen.findByRole('searchbox'), { target: { value: '3486' } });
+    await waitFor(() => expect(service.want).toHaveBeenCalledWith('2027', 25, true));
+    expect(service.want).toHaveBeenCalledWith('2021', 11, true);
+    expect([...document.querySelectorAll('a.hit .thumb')].map(t => t.getAttribute('data-label'))).toEqual(['2.09', 'стр. 33']);
+  });
+
+  it('bookmark and recent rows show thumbnail and document badge', async () => {
+    location.hash = '#/bookmarks';
+    fakeThumbs();
+    const { deps, userStore } = withThumbs();
+    const target = { source: 'catalog', doc: '2021', articleId: '3486', pdfPage: 11 };
+    userStore.listBookmarks.mockResolvedValue([{ id: 'a', title: 'Штапик', at: 2, target }] as never);
+    userStore.listRecents.mockResolvedValue([
+      { id: 'b', title: 'Штапик', at: 1, target: { source: 'catalog', printed: '33', pdfPage: 25 } },
+    ] as never);
+    render(<App deps={deps} />);
+    await screen.findAllByText('Штапик');
+    expect([...document.querySelectorAll('a.row')].map(a =>
+      [a.querySelector('.badge')!.textContent, a.querySelector('.thumb')!.getAttribute('data-label')],
+    )).toEqual([['2021', '2.09'], ['2027', 'стр. 33']]);
+  });
+
+  it('settings shows thumbnail progress', async () => {
+    location.hash = '#/settings';
+    const progress = { done: 1, total: 4 };
+    const { draw } = fakeThumbs(progress);
+    render(<App deps={withThumbs().deps} />);
+    expect(await screen.findByText('Превью: готово 1 из 4')).toBeTruthy();
+    progress.done = 2;
+    await draw('2021', 11);
+    expect(screen.getByText('Превью: готово 2 из 4')).toBeTruthy();
+  });
+
+  it('viewer pauses thumbnail queue', async () => {
+    const { service } = fakeThumbs();
+    location.hash = '#/view/2021/11';
+    viewer.props = null;
+    render(<App deps={withThumbs().deps} />);
+    await waitFor(() => expect(viewer.props).not.toBeNull());
+    await waitFor(() => expect(paused(service)).toBe(true));
+    location.hash = '#/view/2021/12'; // the next viewer keeps it paused
+    await waitFor(() => expect(viewer.props!.initialPage).toBe(12));
+    await waitFor(() => expect(paused(service)).toBe(true));
+    location.hash = '#/';
+    await waitFor(() => expect(paused(service)).toBe(false));
   });
 
   it('opening from search starts a new chain', async () => {

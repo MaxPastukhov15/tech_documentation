@@ -2,6 +2,9 @@ import { useEffect, useState } from 'preact/hooks';
 import type { CatalogData } from '../../parser/types';
 import { resolveTarget, type Bookmark, type Recent, type Target, type UserStore } from '../userStore';
 import { viewHref, viewOwnHref } from '../router';
+import { pageLabel } from '../labels';
+import { Thumb, usePauseWhileScrolling } from '../thumbs/Thumb';
+import { PreviewLink } from '../preview/PreviewOverlay';
 
 interface Props { catalog: CatalogData | null; user: UserStore }
 
@@ -15,18 +18,30 @@ export function Bookmarks({ catalog, user }: Props) {
     setMarks(b); setRecents(r); setOwnIds(new Set(f.map(x => x.id)));
   };
   useEffect(() => { load().catch(() => {}); }, []);
+  usePauseWhileScrolling();
 
   const item = (id: string, title: string, t: Target, onRemove?: () => void) => {
     const r = resolveTarget(t, catalog, ownIds);
+    const link = () => {
+      if (!r.ok) {
+        return <div class="row missing"><span>{title}</span><small>не найден в текущей версии</small></div>;
+      }
+      if (t.source === 'own') return <a class="row" href={viewOwnHref(t.fileId, r.pdfPage)}>{title}</a>;
+      const doc = catalog?.documents.find(d => d.id === r.doc);
+      return (
+        <PreviewLink
+          class="row page" doc={r.doc} pdfPage={r.pdfPage}
+          href={viewHref(r.doc, r.pdfPage, { hl: t.articleId })}
+        >
+          <Thumb doc={r.doc} pdfPage={r.pdfPage} label={doc ? pageLabel(doc, r.pdfPage) : String(r.pdfPage)} />
+          <span>{title}</span>
+          <b class="badge">{r.doc}</b>
+        </PreviewLink>
+      );
+    };
     return (
       <div class="row-wrap" key={id}>
-        {r.ok ? (
-          <a class="row" href={t.source === 'own'
-            ? viewOwnHref(t.fileId, r.pdfPage)
-            : viewHref(r.doc, r.pdfPage, { hl: t.articleId })}>{title}</a>
-        ) : (
-          <div class="row missing"><span>{title}</span><small>не найден в текущей версии</small></div>
-        )}
+        {link()}
         {onRemove && <button class="small" aria-label="Удалить закладку" onClick={onRemove}>✕</button>}
       </div>
     );

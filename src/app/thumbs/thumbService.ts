@@ -21,9 +21,14 @@ const whenIdle = (cb: () => void) => {
   else setTimeout(cb, 200); // iOS Safari
 };
 
+const nextFrame = (cb: () => void) => {
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => cb());
+  else setTimeout(cb, 16);
+};
+
 /** One service per installed catalog: it queues every page of every document. */
 export function createThumbService({
-  catalog, pdfs, store, load = loadPdf, render = renderThumb, idle = whenIdle, gapMs = 150,
+  catalog, pdfs, store, load = loadPdf, render = renderThumb, idle = whenIdle, gapMs = 150, frame = nextFrame,
 }: {
   catalog: CatalogData;
   pdfs: Record<string, Blob>;
@@ -32,6 +37,7 @@ export function createThumbService({
   render?: (doc: PDFDocumentProxy, pdfPage: number) => Promise<Blob>;
   idle?: (cb: () => void) => void;
   gapMs?: number;
+  frame?: (cb: () => void) => void;
 }): ThumbService {
   const pages = new Map<string, { doc: string; pdfPage: number }>();
   const hashes: Record<string, string> = {};
@@ -45,6 +51,17 @@ export function createThumbService({
   const listeners = new Set<() => void>();
   const open = new Map<string, Promise<PDFDocumentProxy>>();
   let disposed = false;
+  let announcing = false;
+
+  // at startup thumbs arrive one by one: tell the UI once per frame
+  const notify = () => {
+    if (announcing) return;
+    announcing = true;
+    frame(() => {
+      announcing = false;
+      listeners.forEach(cb => cb());
+    });
+  };
 
   const openDoc = (doc: string) => {
     let pdf = open.get(doc);
@@ -59,6 +76,8 @@ export function createThumbService({
   const queue = createThumbQueue({
     store, idle, gapMs,
     async render(key) {
+      // dispose() may have run while the queue was reading the store: opening now would leak
+      if (disposed) throw new Error('disposed');
       const { doc, pdfPage } = pages.get(key)!;
       const pdf = await openDoc(doc);
       if (disposed) throw new Error('disposed');
@@ -72,7 +91,7 @@ export function createThumbService({
     const blob = await store.get(key);
     if (!blob || disposed || urls.has(key)) return;
     urls.set(key, URL.createObjectURL(blob));
-    listeners.forEach(cb => cb());
+    notify();
   }
   queue.onReady(key => { show(key).catch(() => {}); });
 

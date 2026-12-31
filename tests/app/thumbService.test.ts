@@ -32,15 +32,17 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
-async function setup() {
+async function setup(frame?: (cb: () => void) => void, slow?: (get: Promise<Blob | undefined>) => Promise<Blob | undefined>) {
   const store = createThumbStore(await openDb(`thumb-service-${++n}`));
+  const get = store.get;
+  if (slow) store.get = key => slow(get(key));
   await store.put('2027:old:1', new Blob(['old']));
   const destroy = vi.fn(async () => {});
   const load = vi.fn(async () => ({ loadingTask: { destroy } }) as unknown as PDFDocumentProxy);
   const render = vi.fn(async () => new Blob(['jpg']));
   const service = createThumbService({
     catalog, pdfs: { '2021': new Blob(['a']), '2027': new Blob(['b']) }, store,
-    load, render, idle: cb => { setTimeout(cb, 0); }, gapMs: 0,
+    load, render, idle: cb => { setTimeout(cb, 0); }, gapMs: 0, frame,
   });
   return { store, service, load, render, destroy };
 }
@@ -55,13 +57,38 @@ describe('thumbService', () => {
     expect(load).toHaveBeenCalledTimes(2);
     expect(service.url('2021', 2)).toMatch(/^blob:/);
     expect(service.url('2021', 9)).toBeNull();
-    expect(changed).toHaveBeenCalled();
+    await vi.waitFor(() => expect(changed).toHaveBeenCalled());
     expect(await store.get('2027:old:1')).toBeUndefined();
 
     service.dispose();
     await vi.waitFor(() => expect(destroy).toHaveBeenCalledTimes(2));
     expect(revoked).toHaveLength(4);
     expect(service.url('2021', 2)).toBeNull();
+  });
+
+  it('tells subscribers once per frame, however many thumbs arrived', async () => {
+    const frames: (() => void)[] = [];
+    const { service } = await setup(cb => { frames.push(cb); });
+    const changed = vi.fn();
+    service.subscribe(changed);
+    await vi.waitFor(() => expect(service.progress().done).toBe(4));
+    expect(frames).toHaveLength(1);
+    expect(changed).not.toHaveBeenCalled();
+    frames[0]();
+    expect(changed).toHaveBeenCalledTimes(1);
+    service.dispose();
+  });
+
+  it('opens no pdf when disposed while the queue reads the store', async () => {
+    let answer = () => {};
+    const gate = new Promise<void>(r => { answer = r; });
+    const reads = vi.fn();
+    const { service, load } = await setup(undefined, get => { reads(); return gate.then(() => get); });
+    await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+    service.dispose();
+    answer();
+    await new Promise(r => setTimeout(r, 30));
+    expect(load).not.toHaveBeenCalled();
   });
 
   it('shows a stored thumb while the queue is paused', async () => {
