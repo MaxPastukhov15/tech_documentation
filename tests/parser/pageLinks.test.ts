@@ -4,7 +4,7 @@ import { extractPages } from '../../src/parser/extract';
 import { parseIvaperDoc } from '../../src/parser/ivaperDoc';
 import { parseObzorDoc } from '../../src/parser/obzorDoc';
 import { findPageLinks, resolveArticleLink, type ArticleHomes } from '../../src/parser/pageLinks';
-import type { PageLink, PageText, ParsedDoc, PdfLinkAnnot, TextItem } from '../../src/parser/types';
+import type { DocArticle, PageLink, PageText, ParsedDoc, PdfLinkAnnot, TextItem } from '../../src/parser/types';
 
 /** A 1000x1000 page with 10 pt per character; rows are [y, text, x?]. */
 const page = (pdfPage: number, ...rows: [number, string, number?][]): PageText => ({
@@ -62,6 +62,39 @@ describe('findPageLinks', () => {
     expect(find(page(1, [500, '1500'], [500, '*1300', 141]))).toEqual([]);
   });
 
+  it('spaced slash list links every number', () => {
+    expect(articles(find(page(1, [500, '1001 / 1702 / 1500'])))).toEqual(['1001', '1702', '1500']);
+  });
+
+  it('unspaced slash is not a link', () => {
+    for (const text of ['1500/1001', '1500/ 1001', '1500 /1001']) expect(find(page(1, [500, text]))).toEqual([]);
+  });
+
+  it('masked id token links', () => {
+    const masked: ArticleHomes = new Map();
+    for (const [key, id] of [['646****', '646****'], ['646', '646****'], ['71******', '71******'], ['71', '71******']]) {
+      masked.set(key, { articleId: id, homes: [{ doc: '2021', pdfPage: 9 }] });
+    }
+    const on = (text: string) => articles(findPageLinks('2021', page(1, [500, text]), [], masked, []));
+    expect(on('646**** сгибаемый, 71****** уголок')).toEqual(['646****', '71******']);
+    expect(on('646****сгибаемый')).toEqual(['646****']);
+    expect(on('646** или 646*5 или 1646**** или 71 или 71**')).toEqual([]);
+  });
+
+  it('longest id wins (3005 EURO)', () => {
+    const euro: ArticleHomes = new Map([
+      ['3005', { articleId: '3005', homes: [{ doc: '2021', pdfPage: 8 }] }],
+      ['3005 EURO', { articleId: '3005 EURO', homes: [{ doc: '2021', pdfPage: 9 }] }],
+    ]);
+    const on = (pdfPage: number) => findPageLinks('2021', page(pdfPage, [500, '3005 EURO и 3005']), [], euro, []);
+    expect(on(1)).toEqual([
+      { kind: 'article', articleId: '3005 EURO', rect: [0.1, 0.49, 0.19, 0.5] },
+      { kind: 'article', articleId: '3005', rect: [0.22, 0.49, 0.26, 0.5] },
+    ]);
+    // On the page of 3005 EURO its number must not be linked to the plain article instead.
+    expect(articles(on(9))).toEqual(['3005']);
+  });
+
   it('clamps rects to the page', () => {
     const [link] = find(page(1, [995, '1702', -20]));
     expect(link.rect).toEqual([0, 0, 0.02, 0.005]);
@@ -100,12 +133,15 @@ describe('real documents', () => {
       const parsed = id === '2021' ? parseObzorDoc(pages, links, {}) : parseIvaperDoc(pages, {});
       docs.push({ id, texts: pages, links, parsed });
     }
-    for (const d of docs) {
-      for (const a of d.parsed.articles) {
-        for (const n of a.numbers) {
-          const entry = real.get(n) ?? { articleId: a.id, homes: [] };
-          if (!entry.homes.some(h => h.doc === d.id)) entry.homes.push({ doc: d.id, pdfPage: a.pdfPage });
-          real.set(n, entry);
+    // Full ids first, so "3005" stays the plain article even when "3005 EURO" also has that number.
+    for (const keys of [(a: DocArticle) => [a.id], (a: DocArticle) => a.numbers]) {
+      for (const d of docs) {
+        for (const a of d.parsed.articles.filter(x => x.numbers.length > 0)) {
+          for (const key of keys(a)) {
+            const entry = real.get(key) ?? { articleId: a.id, homes: [] };
+            if (!entry.homes.some(h => h.doc === d.id)) entry.homes.push({ doc: d.id, pdfPage: a.pdfPage });
+            real.set(key, entry);
+          }
         }
       }
     }
@@ -138,7 +174,7 @@ describe('real documents', () => {
         if (l.kind !== 'article') continue;
         total++;
         const text = around(f.page, l.rect);
-        if (/(?<![а-яё])[*×/–—-]\s*\[|\]\s*[*×/–—-]|(ГОСТ(\s+Р)?|RAL)\s*\[/.test(text)) bad.push(`${f.doc} p${f.page.pdfPage}: ${text}`);
+        if (/(?<![а-яё])[*×–—-]\s*\[|\]\s*[*×–—-]|(?<! )\/\s*\[|\/\[|\]\/|\]\s*\/(?! )|(ГОСТ(\s+Р)?|RAL)\s*\[/.test(text)) bad.push(`${f.doc} p${f.page.pdfPage}: ${text}`);
       }
     }
     expect(total).toBeGreaterThan(200);
