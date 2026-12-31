@@ -195,7 +195,8 @@
 - Test: `tests/app/returnStack.test.ts`, `tests/app/screens.test.tsx`
 
 **Interfaces:**
-- ```ts
+- Интерфейс:
+  ```ts
   interface Place { doc: string; pdfPage: number }
   interface ReturnStack { push(p: Place): void; pop(): Place | null; peek(): Place | null; clear(): void;
                           onEnter(p: Place, via?: 'link' | 'back'): void }   // хранение в sessionStorage, ключ 'returnStack'
@@ -220,7 +221,8 @@
 - `thumbKey(doc: string, pdfHash: string, pdfPage: number): string` → `<doc>:<pdfHash>:<pdfPage>`.
 - `ThumbStore { get(key): Promise<Blob | undefined>; put(key, blob): Promise<void>; keepOnly(prefixes: string[]): Promise<void>; count(prefixes: string[]): Promise<number> }` поверх хранилища `thumbs`.
 - `renderThumb(doc: PDFDocumentProxy, pdfPage: number, cssWidth = 160): Promise<Blob>` — ширина в пикселях `min(320, cssWidth·dpr)`, обычный canvas, `toBlob('image/jpeg', 0.7)`, после — `canvas.width = 0`, `page.cleanup()`.
-- ```ts
+- Интерфейс:
+  ```ts
   interface ThumbQueue { want(key: string, visible: boolean): void; pause(): void; resume(): void; onReady(cb: (key: string) => void): () => void }
   function createThumbQueue(opts: { store: ThumbStore; render: (key: string) => Promise<Blob>;
     idle: (cb: () => void) => void; gapMs: number }): ThumbQueue;
