@@ -3,6 +3,8 @@ import type { CatalogData } from '../../parser/types';
 import { loadPdf, type PDFDocumentProxy } from '../pdf';
 import { Viewer } from '../viewer/Viewer';
 import type { Target, UserStore } from '../userStore';
+import type { Via } from '../router';
+import { pageLabel } from '../labels';
 
 function usePdf(getBlob: () => Promise<Blob | null>, deps: unknown[]) {
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
@@ -38,29 +40,34 @@ function useToast() {
 }
 
 interface CatalogViewProps {
-  catalog: CatalogData; pdf: Blob; pdfPage: number; hl?: string; user: UserStore;
+  catalog: CatalogData; pdfs: Record<string, Blob>; doc: string; pdfPage: number;
+  hl?: string; via?: Via; user: UserStore;
 }
 
-export function CatalogView({ catalog, pdf, pdfPage, hl, user }: CatalogViewProps) {
-  const { doc, error } = usePdf(async () => pdf, [pdf]);
+export function CatalogView({ catalog, pdfs, doc, pdfPage, hl, user }: CatalogViewProps) {
+  const docInfo = catalog.documents.find(d => d.id === doc);
+  const blob = pdfs[doc] ?? null;
+  const { doc: pdf, error } = usePdf(async () => blob, [blob]);
   const [cur, setCur] = useState(pdfPage);
   const { toast, show } = useToast();
+  if (!docInfo) return <p class="error screen">Документ не найден</p>;
+
   const article = hl ? catalog.articles.find(a => a.id === hl) : undefined;
-  const info = (p: number) => catalog.pages.find(x => x.pdfPage === p);
-  const printedOf = (p: number) => info(p)?.printed ?? null;
+  const home = article?.locations.find(l => l.doc === doc);
+  const info = (p: number) => docInfo.pages.find(x => x.pdfPage === p);
+  const labelOf = (p: number) => pageLabel(docInfo, p);
 
   const describe = (p: number): { target: Target; title: string } => {
     const i = info(p);
-    if (article && article.pdfPage === p) {
+    if (article && home?.pdfPage === p) {
       return {
-        target: { source: 'catalog', articleId: article.id, pdfPage: p },
-        title: `${article.id} ${article.name}`,
+        target: { source: 'catalog', doc, articleId: article.id, pdfPage: p },
+        title: `${article.id} ${home.name}`,
       };
     }
-    const printed = i?.printed ?? undefined;
     return {
-      target: { source: 'catalog', printed, pdfPage: p },
-      title: `стр. ${printed ?? p}${i?.section ? ` — ${i.section}` : ''}`,
+      target: { source: 'catalog', doc, printed: i?.printed ?? undefined, pdfPage: p },
+      title: `${labelOf(p)}${i?.section ? ` — ${i.section}` : ''}`,
     };
   };
 
@@ -69,16 +76,17 @@ export function CatalogView({ catalog, pdf, pdfPage, hl, user }: CatalogViewProp
     .filter(Boolean).join(' › ');
 
   if (error) return <p class="error screen">{error}</p>;
-  if (!doc) return <p class="note screen">Открываем…</p>;
+  if (!pdf) return <p class="note screen">Открываем…</p>;
   return (
     <>
       <Viewer
-        doc={doc}
-        pageCount={catalog.pages.length}
+        doc={pdf}
+        pageCount={docInfo.pages.length}
         initialPage={pdfPage}
         highlight={article ? (article.numbers.length ? article.numbers : [article.id]) : undefined}
         header={header || undefined}
-        printedOf={printedOf}
+        tag={doc}
+        labelOf={labelOf}
         onPageChange={p => {
           setCur(p);
           const d = describe(p);
@@ -120,7 +128,7 @@ export function OwnView({ fileId, pdfPage, user }: OwnViewProps) {
         pageCount={doc.numPages}
         initialPage={pdfPage}
         header={name || undefined}
-        printedOf={() => null}
+        labelOf={p => `стр. ${p}`}
         onPageChange={p => {
           cur.current = p;
           const d = describe(p);

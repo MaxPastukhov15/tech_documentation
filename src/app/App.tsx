@@ -21,7 +21,7 @@ export interface AppDeps {
   indexOwnFile: (id: string, onProgress: (done: number, total: number) => void) => Promise<void>;
 }
 
-type Loaded = { catalog: CatalogData; pdf: Blob } | null;
+type Loaded = { catalog: CatalogData; pdfs: Record<string, Blob> } | null;
 
 const IOS_FLAG = 'iosHintDismissed';
 
@@ -100,7 +100,7 @@ export function App({ deps }: { deps: AppDeps }) {
         <div class="screen">
           <p class="note">
             {checking
-              ? 'Загружаем каталог…'
+              ? 'Загружаем каталог (около 40 МБ)…'
               : 'Каталог ещё не загружен. Подключитесь к интернету — он скачается автоматически.'}
           </p>
           <Home catalog={null} loadOwnText={deps.loadOwnText} />
@@ -111,11 +111,12 @@ export function App({ deps }: { deps: AppDeps }) {
       case 'tile': return <Section catalog={cat} tileId={route.tileId} system={route.system} />;
       case 'all': return <AllTree catalog={cat} />;
       case 'bookmarks': return <Bookmarks catalog={cat} user={user} />;
-      case 'viewCatalog':
+      case 'view':
         return (
           <CatalogView
-            key={route.pdfPage + ':' + (route.hl ?? '')}
-            catalog={cat} pdf={data.pdf} pdfPage={route.pdfPage} hl={route.hl} user={user}
+            key={`${route.doc}:${route.pdfPage}:${route.hl ?? ''}`}
+            catalog={cat} pdfs={data.pdfs} doc={route.doc} pdfPage={route.pdfPage}
+            hl={route.hl} via={route.via} user={user}
           />
         );
       default: return <Home catalog={cat} loadOwnText={deps.loadOwnText} />;

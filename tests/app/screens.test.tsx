@@ -2,8 +2,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/preact';
 
-vi.mock('../../src/app/viewer/Viewer', () => ({ Viewer: () => null }));
-vi.mock('../../src/app/pdf', () => ({ loadPdf: vi.fn(async () => ({})) }));
+const viewer = vi.hoisted(() => ({ props: null as null | import('../../src/app/viewer/Viewer').ViewerProps }));
+vi.mock('../../src/app/viewer/Viewer', () => ({
+  Viewer: (p: import('../../src/app/viewer/Viewer').ViewerProps) => { viewer.props = p; return null; },
+}));
+vi.mock('../../src/app/pdf', () => ({ loadPdf: vi.fn(async () => ({ loadingTask: { destroy: () => {} } })) }));
 
 import { App, type AppDeps } from '../../src/app/App';
 import type { CatalogData } from '../../src/parser/types';
@@ -11,17 +14,34 @@ import type { UserStore, OwnFileInfo } from '../../src/app/userStore';
 import type { CatalogStore } from '../../src/app/catalogStore';
 
 const catalog: CatalogData = {
-  version: '1', publishedAt: '2026-01-02T00:00:00Z', tree: [],
-  documents: [{
-    id: '2027', title: 'Каталог 2027', layout: 'ivaper', pdfFile: 'c.pdf', pdfBytes: 1, pdfHash: 'h', links: {},
-    pages: [
-      { pdfPage: 25, printed: '33', system: '70', section: 'Штапик', tiles: ['shtapik'] },
-      { pdfPage: 26, printed: '34', system: '70', section: 'Рамы', tiles: ['ramy'] },
-    ],
-  }],
+  version: '1', publishedAt: '2026-01-02T12:00:00Z',
+  tree: [
+    { label: 'Обзор 2021', pdfPage: 11, children: [{ label: 'IVAPER 70', pdfPage: 11, children: [] }] },
+    { label: 'Каталог 2027', pdfPage: 25, children: [{ label: 'IVAPER 62', pdfPage: 25, children: [] }] },
+  ],
+  documents: [
+    {
+      id: '2021', title: 'Обзор 2021', layout: 'obzor', pdfFile: 'o.pdf', pdfBytes: 5 * 1024 * 1024, pdfHash: 'o',
+      links: {}, tocPdfPage: 7,
+      pages: [
+        { pdfPage: 11, printed: '2.09', system: '70', section: 'Штапик', tiles: ['shtapik'] },
+        { pdfPage: 12, printed: null, system: '70', section: null, tiles: ['shtapik'] },
+      ],
+    },
+    {
+      id: '2027', title: 'Каталог 2027', layout: 'ivaper', pdfFile: 'c.pdf', pdfBytes: 1572864, pdfHash: 'h', links: {},
+      pages: [
+        { pdfPage: 25, printed: '33', system: '62', section: 'Штапик', tiles: ['shtapik'] },
+        { pdfPage: 26, printed: '34', system: '70', section: 'Рамы', tiles: ['ramy'] },
+      ],
+    },
+  ],
   articles: [{
     id: '3486', numbers: ['3486'],
-    locations: [{ doc: '2027', name: 'Соединитель импоста', pdfPage: 25, alsoOn: [26], system: '70' }],
+    locations: [
+      { doc: '2021', name: 'Штапик обзорный', pdfPage: 11, alsoOn: [], system: '70' },
+      { doc: '2027', name: 'Соединитель импоста', pdfPage: 25, alsoOn: [26], system: '62' },
+    ],
   }],
 };
 
@@ -29,7 +49,7 @@ function makeDeps(over: {
   current?: unknown; check?: string; notice?: string | null; files?: OwnFileInfo[];
 } = {}) {
   const catalogStore = {
-    current: vi.fn(async () => ('current' in over ? over.current : { catalog, pdfs: { '2027': new Blob() } })),
+    current: vi.fn(async () => ('current' in over ? over.current : { catalog, pdfs: { '2021': new Blob(), '2027': new Blob() } })),
     checkForUpdate: vi.fn(async () => over.check ?? 'up-to-date'),
     pendingNotice: vi.fn(async () => over.notice ?? null),
     ackNotice: vi.fn(async () => {}),
@@ -63,13 +83,18 @@ describe('screens', () => {
     expect(await screen.findByText(/Каталог ещё не загружен\. Подключитесь к интернету/)).toBeTruthy();
   });
 
-  it('search links to the page with highlight', async () => {
+  it('search hit links to its document', async () => {
     const { deps } = makeDeps();
     render(<App deps={deps} />);
     const input = await screen.findByRole('searchbox');
     fireEvent.input(input, { target: { value: '348' } });
-    const link = (await screen.findByText(/3486/)).closest('a')!;
-    expect(link.getAttribute('href')).toBe('#/view/2027/25?hl=3486');
+    const old = (await screen.findByText(/Штапик обзорный/)).closest('a')!;
+    expect(old.getAttribute('href')).toBe('#/view/2021/11?hl=3486');
+    expect(old.textContent).toContain('2.09');
+    expect(old.querySelector('.badge')!.textContent).toBe('2021');
+    const cur = screen.getByText(/Соединитель импоста/).closest('a')!;
+    expect(cur.getAttribute('href')).toBe('#/view/2027/25?hl=3486');
+    expect(cur.querySelector('.badge')!.textContent).toBe('2027');
   });
 
   it('shows only tiles that have pages', async () => {
@@ -101,5 +126,101 @@ describe('screens', () => {
     expect(await screen.findByText(/Каталог обновлён до версии/)).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Закрыть'));
     await waitFor(() => expect(catalogStore.ackNotice).toHaveBeenCalled());
+  });
+
+  const rows = () => [...document.querySelectorAll('a.row')];
+
+  it('section lists 2021 pages before 2027', async () => {
+    location.hash = '#/tile/shtapik/70';
+    const { deps } = makeDeps();
+    render(<App deps={deps} />);
+    await screen.findByRole('heading', { name: 'Штапик · IVAPER 70' });
+    expect(rows().map(a => a.getAttribute('href'))).toEqual(['#/view/2021/11', '#/view/2021/12']);
+    cleanup();
+    location.hash = '#/tile/shtapik';
+    render(<App deps={makeDeps().deps} />);
+    // union of systems of both documents
+    expect((await screen.findByText('IVAPER 62')).getAttribute('href')).toBe('#/tile/shtapik/62');
+    expect(rows().map(a => a.textContent)).toEqual(['IVAPER 62', 'IVAPER 70']);
+  });
+
+  it('section row shows document badge', async () => {
+    const one = structuredClone(catalog);
+    one.documents[1].pages[0].system = '70';
+    location.hash = '#/tile/shtapik';
+    const { deps } = makeDeps({ current: { catalog: one, pdfs: {} } });
+    render(<App deps={deps} />);
+    await screen.findByRole('heading', { name: 'Штапик' });
+    expect(rows().map(a => [a.getAttribute('href'), a.querySelector('.badge')!.textContent])).toEqual([
+      ['#/view/2021/11', '2021'], ['#/view/2021/12', '2021'], ['#/view/2027/25', '2027'],
+    ]);
+    expect(rows().map(a => a.textContent)).toEqual([
+      '2.09 — Штапик2021', 'с. 12 — Штапик2021', 'стр. 33 — Штапик2027',
+    ]);
+    expect(rows().every(a => a.querySelector('.thumb'))).toBe(true);
+  });
+
+  it('home shows toc link for 2021', async () => {
+    const { deps } = makeDeps();
+    render(<App deps={deps} />);
+    expect((await screen.findByText('Оглавление 2021')).closest('a')!.getAttribute('href')).toBe('#/view/2021/7');
+    expect(screen.queryByText('Оглавление 2027')).toBeNull();
+  });
+
+  it('settings lists both documents', async () => {
+    location.hash = '#/settings';
+    const { deps } = makeDeps();
+    render(<App deps={deps} />);
+    expect(await screen.findByText('Обзор 2021 — опубликован 02.01.2026, 5,0 МБ')).toBeTruthy();
+    expect(screen.getByText('Каталог 2027 — опубликован 02.01.2026, 1,5 МБ')).toBeTruthy();
+  });
+
+  it('shows the download size on first load', async () => {
+    const { deps, catalogStore } = makeDeps({ current: null });
+    catalogStore.checkForUpdate.mockReturnValue(new Promise(() => {}));
+    render(<App deps={deps} />);
+    expect(await screen.findByText('Загружаем каталог (около 40 МБ)…')).toBeTruthy();
+  });
+
+  it('tree has one top node per document', async () => {
+    location.hash = '#/all';
+    const { deps } = makeDeps();
+    render(<App deps={deps} />);
+    expect((await screen.findByText('Обзор 2021')).getAttribute('href')).toBe('#/view/2021/1');
+    expect(screen.getByText('IVAPER 70').getAttribute('href')).toBe('#/view/2021/11');
+    expect(screen.getByText('Каталог 2027').getAttribute('href')).toBe('#/view/2027/1');
+    expect(screen.getByText('IVAPER 62').getAttribute('href')).toBe('#/view/2027/25');
+  });
+
+  it('bookmarks link to their document, old ones to 2027', async () => {
+    location.hash = '#/bookmarks';
+    const { deps, userStore } = makeDeps();
+    userStore.listBookmarks.mockResolvedValue([
+      { id: 'a', title: 'новая', at: 2, target: { source: 'catalog', doc: '2021', articleId: '3486', pdfPage: 11 } },
+      { id: 'b', title: 'старая', at: 1, target: { source: 'catalog', printed: '34', pdfPage: 26 } },
+    ] as never);
+    render(<App deps={deps} />);
+    expect((await screen.findByText('новая')).getAttribute('href')).toBe('#/view/2021/11?hl=3486');
+    expect(screen.getByText('старая').getAttribute('href')).toBe('#/view/2027/26');
+  });
+
+  it('viewer gets the page label, document tag and saves the document in targets', async () => {
+    location.hash = '#/view/2021/11?hl=3486';
+    viewer.props = null;
+    const { deps, userStore } = makeDeps();
+    render(<App deps={deps} />);
+    await waitFor(() => expect(viewer.props).not.toBeNull());
+    const p = viewer.props!;
+    expect([p.header, p.labelOf(11), p.labelOf(12), p.tag, p.pageCount]).toEqual(
+      ['IVAPER 70 › Штапик', '2.09', 'с. 12', '2021', 2],
+    );
+    p.onPageChange(11);
+    expect(userStore.pushRecent).toHaveBeenLastCalledWith(
+      { source: 'catalog', doc: '2021', articleId: '3486', pdfPage: 11 }, '3486 Штапик обзорный',
+    );
+    p.onPageChange(12);
+    expect(userStore.pushRecent).toHaveBeenLastCalledWith(
+      { source: 'catalog', doc: '2021', printed: undefined, pdfPage: 12 }, 'с. 12',
+    );
   });
 });
