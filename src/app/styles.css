@@ -144,6 +144,12 @@ p { color: var(--md-on-surface); }
 }
 .row small { color: var(--md-on-surface-variant); font-size: 14px; margin-top: 2px; }
 .row.hit { border-left: 3px solid var(--md-primary); }
+.row.page { flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; }
+.row.page .badge { margin-left: auto; }
+.thumb {
+  flex: none; width: 40px; height: 56px; border-radius: 4px;
+  background: var(--md-surface-container-highest);
+}
 .row.missing { color: var(--md-on-surface-variant); background: var(--md-surface-container); border-style: dashed; }
 .row-wrap { display: flex; gap: 8px; align-items: flex-start; }
 .row-wrap .row, .row-wrap .file { flex: 1; }

@@ -10,7 +10,9 @@ export interface ViewerProps {
   initialPage: number;
   highlight?: string[];
   header?: string;
-  printedOf: (pdfPage: number) => string | null;
+  /** Short mark of the document, shown next to the path. */
+  tag?: string;
+  labelOf: (pdfPage: number) => string;
   onPageChange: (pdfPage: number) => void;
   onBookmark: () => void;
 }
@@ -20,7 +22,7 @@ const MAX_ZOOM = 4;
 const SWIPE_PX = 60;
 
 export function Viewer(props: ViewerProps) {
-  const { doc, pageCount, header, printedOf, highlight } = props;
+  const { doc, pageCount, header, tag, labelOf, highlight } = props;
   const [page, setPage] = useState(Math.min(Math.max(1, props.initialPage), pageCount));
   const [zoom, setZoom] = useState(1);
   const [pageSize, setPageSize] = useState<[number, number]>([595, 842]);
@@ -126,8 +128,8 @@ export function Viewer(props: ViewerProps) {
       if (Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? page + 1 : page - 1);
     }
   };
-  const printed = printedOf(page);
-  const path = header ? `${header} › стр. ${printed ?? page}` : `стр. ${printed ?? page}`;
+  const label = labelOf(page);
+  const path = header ? `${header} › ${label}` : label;
   const slots: number[] = [];
   for (let p = page - 1; p <= page + 1; p++) if (p >= 1 && p <= pageCount) slots.push(p);
 
@@ -135,6 +137,7 @@ export function Viewer(props: ViewerProps) {
     <div class="viewer">
       <div class="viewer-bar">
         <span class="path">{path}</span>
+        {tag && <b class="badge">{tag}</b>}
         <button aria-label="В закладки" onClick={props.onBookmark}>★</button>
       </div>
       <div
@@ -155,7 +158,7 @@ export function Viewer(props: ViewerProps) {
       </div>
       <div class="viewer-nav">
         <button aria-label="Назад" disabled={page <= 1} onClick={() => go(page - 1)}>‹</button>
-        <span>{printed ?? page}</span>
+        <span>{label}</span>
         <button aria-label="Вперёд" disabled={page >= pageCount} onClick={() => go(page + 1)}>›</button>
       </div>
     </div>

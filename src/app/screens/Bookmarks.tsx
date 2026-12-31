@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { CatalogData } from '../../parser/types';
 import { resolveTarget, type Bookmark, type Recent, type Target, type UserStore } from '../userStore';
-import { viewCatalogHref, viewOwnHref } from '../router';
+import { viewHref, viewOwnHref } from '../router';
 
 interface Props { catalog: CatalogData | null; user: UserStore }
 
@@ -23,7 +23,7 @@ export function Bookmarks({ catalog, user }: Props) {
         {r.ok ? (
           <a class="row" href={t.source === 'own'
             ? viewOwnHref(t.fileId, r.pdfPage)
-            : viewCatalogHref(r.pdfPage, t.articleId)}>{title}</a>
+            : viewHref(r.doc, r.pdfPage, { hl: t.articleId })}>{title}</a>
         ) : (
           <div class="row missing"><span>{title}</span><small>не найден в текущей версии</small></div>
         )}
