@@ -2,10 +2,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/preact';
 
-const viewer = vi.hoisted(() => ({ props: null as null | import('../../src/app/viewer/Viewer').ViewerProps }));
-vi.mock('../../src/app/viewer/Viewer', () => ({
-  Viewer: (p: import('../../src/app/viewer/Viewer').ViewerProps) => { viewer.props = p; return <>{p.footer}</>; },
-}));
+const viewer = vi.hoisted(() => ({ props: null as null | import('../../src/app/viewer/Viewer').ViewerProps, mounts: 0 }));
+vi.mock('../../src/app/viewer/Viewer', async () => {
+  const { useEffect } = await import('preact/hooks');
+  return {
+    Viewer: (p: import('../../src/app/viewer/Viewer').ViewerProps) => {
+      viewer.props = p;
+      useEffect(() => { viewer.mounts++; }, []);
+      return <>{p.footer}</>;
+    },
+  };
+});
 const pdf = vi.hoisted(() => ({ destroy: vi.fn(), load: vi.fn() }));
 vi.mock('../../src/app/pdf', () => ({
   loadPdf: pdf.load.mockImplementation(async () => ({
@@ -22,6 +29,7 @@ const thumbs = vi.hoisted(() => ({ service: null as unknown }));
 vi.mock('../../src/app/thumbs/thumbService', () => ({ createThumbService: () => thumbs.service }));
 
 import { App, type AppDeps } from '../../src/app/App';
+import { countRender } from '../../src/app/pdfCache';
 import type { CatalogData } from '../../src/parser/types';
 import type { UserStore, OwnFileInfo } from '../../src/app/userStore';
 import type { CatalogStore } from '../../src/app/catalogStore';
@@ -114,10 +122,116 @@ function withThumbs(over: Parameters<typeof makeDeps>[0] = {}) {
 const paused = (s: { pause: { mock: { calls: unknown[] } }; resume: { mock: { calls: unknown[] } } }) =>
   s.pause.mock.calls.length > s.resume.mock.calls.length;
 
-beforeEach(() => { location.hash = '#/'; sessionStorage.clear(); history.replaceState(null, ''); thumbs.service = null; pdf.destroy.mockClear(); pdf.load.mockClear(); });
+beforeEach(() => { location.hash = '#/'; sessionStorage.clear(); history.replaceState(null, ''); thumbs.service = null; pdf.destroy.mockClear(); pdf.load.mockClear(); viewer.props = null; viewer.mounts = 0; show('visible'); });
 afterEach(async () => {
   cleanup(); vi.unstubAllGlobals(); vi.useRealTimers();
   await new Promise(r => setTimeout(r)); // unmounting closes the cached pdfs a tick later
+});
+
+/** What the browser does when the app goes to the background and comes back. */
+function show(state: DocumentVisibilityState) {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
+async function openViewer() {
+  location.hash = '#/view/2021/11';
+  const made = makeDeps();
+  render(<App deps={made.deps} />);
+  await waitFor(() => expect(viewer.props?.initialPage).toBe(11));
+  return made;
+}
+
+async function go(hash: string, page: number) {
+  viewer.props = null;
+  location.hash = hash;
+  await waitFor(() => expect(viewer.props?.initialPage).toBe(page));
+}
+
+const renderPages = (n: number) => { for (let i = 0; i < n; i++) countRender(viewer.props!.doc); };
+/** Lets hash changes, effects and the closing of documents happen. */
+const rest = () => act(() => new Promise<void>(r => setTimeout(r, 50)));
+
+describe('pdf memory', () => {
+  it('background closes all documents', async () => {
+    await openViewer();
+    await go('#/view/2027/25', 25);
+    act(() => show('hidden'));
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(2));
+    await rest();
+    expect(pdf.load).toHaveBeenCalledTimes(2); // nothing is opened while hidden
+  });
+
+  it('pagehide closes the documents too', async () => {
+    await openViewer();
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(1));
+  });
+
+  it('viewer re-renders after returning from background', async () => {
+    await openViewer();
+    // the hashchange of the opening may still remount the viewer: act() applies it only at its end
+    await rest();
+    await rest();
+    const first = viewer.props!.doc;
+    const mounts = viewer.mounts;
+    act(() => show('hidden'));
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(1));
+    act(() => show('visible'));
+    await waitFor(() => expect(viewer.props!.doc).not.toBe(first));
+    expect(pdf.load).toHaveBeenCalledTimes(2);
+    await rest();
+    expect(viewer.mounts).toBe(mounts); // the same viewer: page and zoom stay
+  });
+
+  it('coming back to documents that are still open changes nothing', async () => {
+    await openViewer();
+    const first = viewer.props!.doc;
+    act(() => { window.dispatchEvent(new Event('pageshow')); });
+    await rest();
+    expect(viewer.props!.doc).toBe(first);
+    expect(pdf.load).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaving viewer closes a document after more than 20 rendered pages', async () => {
+    await openViewer();
+    renderPages(21);
+    location.hash = '#/';
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(1));
+  });
+
+  it('leaving viewer keeps a document with 20 or fewer rendered pages', async () => {
+    await openViewer();
+    renderPages(20);
+    location.hash = '#/';
+    await rest();
+    expect(pdf.destroy).not.toHaveBeenCalled();
+    await go('#/view/2021/12', 12);
+    expect(pdf.load).toHaveBeenCalledTimes(1);
+  });
+
+  it('viewer to viewer navigation keeps documents open', async () => {
+    await openViewer();
+    renderPages(50);
+    await go('#/view/2027/25', 25);
+    renderPages(50);
+    await go('#/view/2021/12', 12);
+    await rest();
+    expect(pdf.destroy).not.toHaveBeenCalled();
+    expect(pdf.load).toHaveBeenCalledTimes(2);
+  });
+
+  it('thumbnails wait while the app is in the background', async () => {
+    const { service } = fakeThumbs();
+    const { deps } = withThumbs();
+    render(<App deps={deps} />);
+    await screen.findByRole('searchbox');
+    await rest();
+    act(() => show('hidden'));
+    expect(paused(service)).toBe(true);
+    act(() => show('visible'));
+    expect(paused(service)).toBe(false);
+  });
 });
 
 describe('screens', () => {
@@ -547,6 +661,18 @@ describe('screens', () => {
     expect(stored()).toEqual([]);
     expect(screen.queryByText(/Вернуться/)).toBeNull();
   });
+
+  it('an open preview re-opens its document after the background', async () => {
+    fakeThumbs();
+    const row = await openSection();
+    await hold(row);
+    await screen.findByTestId('pdf-page');
+    act(() => show('hidden'));
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(1));
+    act(() => show('visible'));
+    await waitFor(() => expect(pdf.load).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('pdf-page')).toBeTruthy();
+  });
 });
 
 function fakeAppUpdate({ result = 'none' as AppUpdateResult, updated = false } = {}) {
@@ -680,4 +806,5 @@ describe('app update', () => {
     expect(await screen.findByText('Каталог обновлён')).toBeTruthy();
     expect(applyButton()).toBeNull();
   });
+
 });

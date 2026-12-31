@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'preact/hooks';
 import type { PDFDocumentProxy } from '../pdf';
 import { pdfjs } from '../pdf';
+import { countRender } from '../pdfCache';
 import type { PageLink } from '../../parser/types';
 import { LinkLayer } from './LinkLayer';
 
@@ -43,6 +44,7 @@ export function PdfPage({ doc, pdfPage, scale, highlight, links, onLink, textLay
       wrap.style.height = `${cssViewport.height}px`;
       const ctx = cv.getContext('2d');
       if (!ctx) return;
+      countRender(doc);
       renderTask = page.render({ canvasContext: ctx, canvas: cv, viewport });
       try {
         await renderTask.promise;

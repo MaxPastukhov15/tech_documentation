@@ -2,6 +2,7 @@ import { createContext, type ComponentChildren } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import type { PDFDocumentProxy } from '../pdf';
 import type { PdfCache } from '../pdfCache';
+import { watchVisibility } from '../visibility';
 import { PdfPage } from '../viewer/PdfPage';
 import { fitScale } from '../viewer/canvasSize';
 import '../viewer/viewer.css';
@@ -78,12 +79,18 @@ function PreviewHost({ blob, pdfCache, target, onClose }:
 
   useEffect(() => {
     let alive = true;
-    (async () => {
-      if (!blob) throw new Error('no file');
-      const d = await pdfCache.get(blob);
-      if (alive) setDoc(d);
-    })().catch(() => { if (alive) setError('Не удалось открыть файл'); });
-    return () => { alive = false; };
+    let latest = 0;
+    const load = () => {
+      const attempt = ++latest;
+      (async () => {
+        if (!blob) throw new Error('no file');
+        const d = await pdfCache.get(blob);
+        if (alive && attempt === latest) setDoc(d);
+      })().catch(() => { if (alive && attempt === latest) setError('Не удалось открыть файл'); });
+    };
+    load();
+    const unwatch = watchVisibility(load); // closed in the background: get a fresh one
+    return () => { alive = false; unwatch(); };
   }, [blob]);
 
   return <PreviewOverlay doc={doc} pdfPage={target.pdfPage} href={target.href} onClose={onClose} error={error} />;

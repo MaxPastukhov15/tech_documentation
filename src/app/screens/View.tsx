@@ -3,6 +3,7 @@ import type { CatalogData, PageLink } from '../../parser/types';
 import { articleHomesOf, resolveArticleLink, type ArticleHomes } from '../../parser/pageLinks';
 import { loadPdf, type PDFDocumentProxy } from '../pdf';
 import type { PdfCache } from '../pdfCache';
+import { watchVisibility } from '../visibility';
 import { Viewer } from '../viewer/Viewer';
 import type { Target, UserStore } from '../userStore';
 import { viewHref, type Via } from '../router';
@@ -19,17 +20,25 @@ function usePdf(
   useEffect(() => {
     let alive = true;
     let opened: PDFDocumentProxy | null = null;
+    let latest = 0;
     setDoc(null); setError('');
-    getBlob()
-      .then(async b => {
-        if (!b) throw new Error('Файл не найден');
-        const d = await open(b);
-        if (!alive) { if (owned) d.loadingTask.destroy(); return; }
-        opened = d;
-        setDoc(d);
-      })
-      .catch(e => { if (alive) setError(e instanceof Error ? e.message : 'Не удалось открыть файл'); });
-    return () => { alive = false; if (owned) opened?.loadingTask.destroy(); };
+    const load = () => {
+      const attempt = ++latest;
+      getBlob()
+        .then(async b => {
+          if (!b) throw new Error('Файл не найден');
+          const d = await open(b);
+          if (!alive) { if (owned) d.loadingTask.destroy(); return; }
+          if (attempt !== latest) return;
+          opened = d;
+          setDoc(d); // the same document as before changes nothing
+        })
+        .catch(e => { if (alive && attempt === latest) setError(e instanceof Error ? e.message : 'Не удалось открыть файл'); });
+    };
+    load();
+    // the cache may have closed the document while the app was away; the old one stays on screen meanwhile
+    const unwatch = owned ? undefined : watchVisibility(load);
+    return () => { alive = false; unwatch?.(); if (owned) opened?.loadingTask.destroy(); };
   }, deps);
   return { doc, error };
 }

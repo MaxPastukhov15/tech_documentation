@@ -1,7 +1,8 @@
 import type { CatalogData } from '../../parser/types';
 import type { PDFDocumentProxy } from '../pdf';
 import { renderThumb } from './renderThumb';
-import { createThumbQueue } from './thumbQueue';
+import { createThumbQueue, RetryLater } from './thumbQueue';
+import { wasClosed } from '../pdfCache';
 import { thumbKey, type ThumbStore } from './thumbStore';
 
 export interface ThumbService {
@@ -71,7 +72,12 @@ export function createThumbService({
       const { doc, pdfPage } = pages.get(key)!;
       const pdf = await load(pdfs[doc]);
       if (disposed) throw new Error('disposed');
-      return render(pdf, pdfPage);
+      try {
+        return await render(pdf, pdfPage);
+      } catch (e) {
+        // closed under the render to free memory: load() gives a fresh one next time
+        throw wasClosed(pdf) ? new RetryLater() : e;
+      }
     },
   });
 
