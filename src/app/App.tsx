@@ -7,6 +7,7 @@ import type { AppUpdate, AppUpdateResult } from './appUpdate';
 import { createThumbService, type ThumbService } from './thumbs/thumbService';
 import { ThumbContext } from './thumbs/Thumb';
 import { PreviewProvider } from './preview/PreviewOverlay';
+import { createPdfCache } from './pdfCache';
 import type { OwnPageText } from './search';
 import { parseHash, type Route } from './router';
 import { Home } from './screens/Home';
@@ -84,10 +85,15 @@ export function App({ deps }: { deps: AppDeps }) {
   }, []);
   const applyUpdate = () => { deps.appUpdate?.apply().catch(() => {}); };
 
+  // one open PDF per document, whoever shows it: opening 30 MB again takes seconds
+  const [pdfCache] = useState(() => createPdfCache());
+  useEffect(() => () => pdfCache.dispose(), []);
+  useEffect(() => { pdfCache.retain(Object.values(data?.pdfs ?? {})); }, [data]);
+
   const [thumbs, setThumbs] = useState<ThumbService | null>(null);
   useEffect(() => {
     if (!data || !deps.thumbs) return;
-    const service = createThumbService({ ...data, store: deps.thumbs });
+    const service = createThumbService({ ...data, store: deps.thumbs, load: pdfCache.get });
     setThumbs(service);
     return () => { setThumbs(null); service.dispose(); };
   }, [data]);
@@ -169,7 +175,7 @@ export function App({ deps }: { deps: AppDeps }) {
         return (
           <CatalogView
             key={nav}
-            catalog={cat} pdfs={data.pdfs} doc={route.doc} pdfPage={route.pdfPage}
+            catalog={cat} pdfs={data.pdfs} pdfCache={pdfCache} doc={route.doc} pdfPage={route.pdfPage}
             hl={route.hl} via={route.via} user={user}
           />
         );
@@ -206,7 +212,7 @@ export function App({ deps }: { deps: AppDeps }) {
         </div>
       )}
       <ThumbContext.Provider value={thumbs}>
-        <PreviewProvider pdfs={data?.pdfs} nav={nav}>
+        <PreviewProvider pdfs={data?.pdfs} pdfCache={pdfCache} nav={nav}>
           <main class="main">{body()}</main>
         </PreviewProvider>
       </ThumbContext.Provider>

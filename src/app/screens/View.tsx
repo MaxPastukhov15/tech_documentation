@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import type { CatalogData, PageLink } from '../../parser/types';
 import { articleHomesOf, resolveArticleLink, type ArticleHomes } from '../../parser/pageLinks';
 import { loadPdf, type PDFDocumentProxy } from '../pdf';
+import type { PdfCache } from '../pdfCache';
 import { Viewer } from '../viewer/Viewer';
 import type { Target, UserStore } from '../userStore';
 import { viewHref, type Via } from '../router';
@@ -9,7 +10,10 @@ import { createReturnStack } from '../viewer/returnStack';
 import { pageLabel } from '../labels';
 import { holdThumbs, ThumbContext } from '../thumbs/Thumb';
 
-function usePdf(getBlob: () => Promise<Blob | null>, deps: unknown[]) {
+/** `owned`: the document is this screen's own and is closed on leaving (catalog ones belong to the cache). */
+function usePdf(
+  getBlob: () => Promise<Blob | null>, open: (blob: Blob) => Promise<PDFDocumentProxy>, deps: unknown[], owned = false,
+) {
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -19,13 +23,13 @@ function usePdf(getBlob: () => Promise<Blob | null>, deps: unknown[]) {
     getBlob()
       .then(async b => {
         if (!b) throw new Error('Файл не найден');
-        const d = await loadPdf(b);
-        if (!alive) { d.loadingTask.destroy(); return; }
+        const d = await open(b);
+        if (!alive) { if (owned) d.loadingTask.destroy(); return; }
         opened = d;
         setDoc(d);
       })
       .catch(e => { if (alive) setError(e instanceof Error ? e.message : 'Не удалось открыть файл'); });
-    return () => { alive = false; opened?.loadingTask.destroy(); };
+    return () => { alive = false; if (owned) opened?.loadingTask.destroy(); };
   }, deps);
   return { doc, error };
 }
@@ -57,15 +61,15 @@ function homesOf(catalog: CatalogData): ArticleHomes {
 }
 
 interface CatalogViewProps {
-  catalog: CatalogData; pdfs: Record<string, Blob>; doc: string; pdfPage: number;
+  catalog: CatalogData; pdfs: Record<string, Blob>; pdfCache: PdfCache; doc: string; pdfPage: number;
   hl?: string; via?: Via; user: UserStore;
 }
 
-export function CatalogView({ catalog, pdfs, doc, pdfPage, hl, via, user }: CatalogViewProps) {
+export function CatalogView({ catalog, pdfs, pdfCache, doc, pdfPage, hl, via, user }: CatalogViewProps) {
   useThumbsPaused();
   const docInfo = catalog.documents.find(d => d.id === doc);
   const blob = pdfs[doc] ?? null;
-  const { doc: pdf, error } = usePdf(async () => blob, [blob]);
+  const { doc: pdf, error } = usePdf(async () => blob, pdfCache.get, [blob]);
   const cur = useRef(pdfPage); // the page on screen
   const [page, setPage] = useState(pdfPage); // same, for rendering the header
   const { toast, show } = useToast();
@@ -160,7 +164,7 @@ interface OwnViewProps { fileId: string; pdfPage: number; user: UserStore }
 
 export function OwnView({ fileId, pdfPage, user }: OwnViewProps) {
   useThumbsPaused();
-  const { doc, error } = usePdf(() => user.getOwnFile(fileId), [fileId]);
+  const { doc, error } = usePdf(() => user.getOwnFile(fileId), loadPdf, [fileId], true);
   const [name, setName] = useState('');
   const { toast, show } = useToast();
   const cur = useRef(pdfPage);

@@ -6,6 +6,7 @@ vi.mock('../../src/app/pdf', () => ({ loadPdf: vi.fn() }));
 import { openDb } from '../../src/app/db';
 import { createThumbStore } from '../../src/app/thumbs/thumbStore';
 import { createThumbService } from '../../src/app/thumbs/thumbService';
+import { createPdfCache } from '../../src/app/pdfCache';
 import type { CatalogData } from '../../src/parser/types';
 import type { PDFDocumentProxy } from '../../src/app/pdf';
 
@@ -38,29 +39,34 @@ async function setup(frame?: (cb: () => void) => void, slow?: (get: Promise<Blob
   if (slow) store.get = key => slow(get(key));
   await store.put('2027:old:1', new Blob(['old']));
   const destroy = vi.fn(async () => {});
-  const load = vi.fn(async () => ({ loadingTask: { destroy } }) as unknown as PDFDocumentProxy);
+  const open = vi.fn(async () => ({ loadingTask: { destroy } }) as unknown as PDFDocumentProxy);
+  const cache = createPdfCache(open);
+  const load = vi.fn(cache.get);
   const render = vi.fn(async () => new Blob(['jpg']));
   const service = createThumbService({
     catalog, pdfs: { '2021': new Blob(['a']), '2027': new Blob(['b']) }, store,
     load, render, idle: cb => { setTimeout(cb, 0); }, gapMs: 0, frame,
   });
-  return { store, service, load, render, destroy };
+  return { store, service, cache, open, load, render, destroy };
 }
 
 describe('thumbService', () => {
   it('draws every page of every document, opening each pdf once', async () => {
-    const { store, service, load, render, destroy } = await setup();
+    const { store, service, cache, open, render, destroy } = await setup();
     const changed = vi.fn();
     service.subscribe(changed);
     await vi.waitFor(() => expect(service.progress()).toEqual({ done: 4, total: 4 }));
     expect(render).toHaveBeenCalledTimes(4);
-    expect(load).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledTimes(2);
     expect(service.url('2021', 2)).toMatch(/^blob:/);
     expect(service.url('2021', 9)).toBeNull();
     await vi.waitFor(() => expect(changed).toHaveBeenCalled());
     expect(await store.get('2027:old:1')).toBeUndefined();
 
     service.dispose();
+    await new Promise(r => setTimeout(r, 0));
+    expect(destroy).not.toHaveBeenCalled(); // the documents belong to the cache
+    cache.dispose();
     await vi.waitFor(() => expect(destroy).toHaveBeenCalledTimes(2));
     expect(revoked).toHaveLength(4);
     expect(service.url('2021', 2)).toBeNull();
