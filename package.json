@@ -7,9 +7,12 @@
     "doc": "docs"
   },
   "scripts": {
-    "test": "vitest run --dir tests",
-    "dev": "vite",
-    "build": "tsx scripts/build-catalog.ts && vite build",
+    "test": "vp test run --dir tests",
+    "dev": "vp dev",
+    "build": "tsx scripts/build-catalog.ts && vp build",
+    "lint": "vp lint",
+    "fmt": "vp fmt",
+    "typecheck": "tsc --noEmit -p .",
     "e2e": "playwright test"
   },
   "keywords": [],
@@ -32,9 +35,13 @@
     "pdf-lib": "^1.17.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vite": "^8.4.2",
     "vite-plugin-pwa": "^2.0.0",
-    "vitest": "^5.1.2"
+    "vite-plus": "^1.12.0",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+    "vitest": "5.1.2"
+  }
 }

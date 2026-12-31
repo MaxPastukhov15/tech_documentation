@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vite-plus/test';
 import { extractPages } from '../../src/parser/extract';
 import { candidates, detectPrintedNumbers } from '../../src/parser/pageNumbers';
 import type { PageText } from '../../src/parser/types';
