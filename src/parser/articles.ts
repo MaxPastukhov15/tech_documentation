@@ -24,7 +24,7 @@ function validName(rest: string | undefined): rest is string {
   return !!rest && LETTER_START.test(rest) && !UNIT_START.test(rest);
 }
 
-function matchRecordStart(text: string): { id: string; name: string } | null {
+export function matchRecordStart(text: string): { id: string; name: string } | null {
   const m = ID_START.exec(text.trim());
   if (!m || !validName(m[2])) return null;
   return { id: normId(m[1]), name: m[2] };
