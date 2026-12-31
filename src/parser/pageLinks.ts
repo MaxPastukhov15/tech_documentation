@@ -1,4 +1,4 @@
-import type { PageLink, PageText, PdfLinkAnnot, Rect, TextItem } from './types';
+import type { Article, PageLink, PageText, PdfLinkAnnot, Rect, TextItem } from './types';
 
 export interface LinkTarget { doc: string; pdfPage: number }
 /**
@@ -58,6 +58,29 @@ const clamp = (v: number): number => Math.min(1, Math.max(0, v));
 const clampRect = (r: Rect): Rect => [clamp(r[0]), clamp(r[1]), clamp(r[2]), clamp(r[3])];
 const hasArea = (r: Rect): boolean => r[2] > r[0] && r[3] > r[1];
 const overlaps = (a: Rect, b: Rect): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+/**
+ * Keys every article by its full id first, then by each of its numbers, so "3005" stays the plain article
+ * even when "3005 EURO" also has that number. Name-only rows (no numbers) are never linked.
+ */
+export function articleHomesOf(articles: Article[], docOrder: string[]): ArticleHomes {
+  const homes: ArticleHomes = new Map();
+  const numbered = articles.filter(a => a.numbers.length > 0);
+  for (const keys of [(a: Article) => [a.id], (a: Article) => a.numbers]) {
+    for (const doc of docOrder) {
+      for (const a of numbered) {
+        const at = a.locations.find(l => l.doc === doc);
+        if (!at) continue;
+        for (const key of keys(a)) {
+          const entry = homes.get(key) ?? { articleId: a.id, homes: [] };
+          if (!entry.homes.some(h => h.doc === doc)) entry.homes.push({ doc, pdfPage: at.pdfPage });
+          homes.set(key, entry);
+        }
+      }
+    }
+  }
+  return homes;
+}
 
 /** Matches any key of `homes`, the longest first: "3005 EURO" wins over "3005". */
 function keyPattern(homes: ArticleHomes): RegExp | null {
