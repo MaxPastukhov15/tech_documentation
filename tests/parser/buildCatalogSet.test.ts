@@ -124,6 +124,14 @@ describe('articleHomesOf', () => {
     expect(homes.get('646****')!.articleId).toBe('646****');
     expect(homes.get('646')!.articleId).toBe('646****');
   });
+
+  it('orders homes by document even when the number pass adds an earlier document', () => {
+    const homes = articleHomesOf([
+      article('3005 EURO', ['3005'], at('2021', 9)),
+      article('3005', ['3005'], at('2027', 4)),
+    ], ['2021', '2027']);
+    expect(homes.get('3005')).toEqual({ articleId: '3005', homes: [{ doc: '2021', pdfPage: 9 }, { doc: '2027', pdfPage: 4 }] });
+  });
 });
 
 describe('synthetic catalog', () => {

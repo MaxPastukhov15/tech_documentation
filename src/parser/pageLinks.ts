@@ -79,6 +79,8 @@ export function articleHomesOf(articles: Article[], docOrder: string[]): Article
       }
     }
   }
+  // The number pass can add an earlier document to a key that a later document created.
+  for (const { homes: targets } of homes.values()) targets.sort((a, b) => docOrder.indexOf(a.doc) - docOrder.indexOf(b.doc));
   return homes;
 }
 
