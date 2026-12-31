@@ -82,6 +82,19 @@ function parsePages(texts: PageText[], isToc: (p: PageText) => boolean): PageInf
   return out;
 }
 
+// ------------------------------------------------------------- page scan
+
+// "5020RU комплект короба 175*220": kit ids with a two-letter suffix, a form only this layout has.
+const SUFFIXED_ROW = /^(\d{4}[A-Z]{2})\s+([а-яё].*)$/;
+
+function scanObzorPage(p: PageText): ScannedArticle[] {
+  const suffixed = p.lines.flatMap(line => {
+    const m = SUFFIXED_ROW.exec(line);
+    return m ? [{ id: m[1], name: m[2] }] : [];
+  });
+  return [...scanPageArticles(p), ...suffixed];
+}
+
 // ------------------------------------------------------ table of contents
 
 const ROW_TOLERANCE = 2;
@@ -173,7 +186,7 @@ export function parseObzorDoc(texts: PageText[], links: PdfLinkAnnot[], o: Overr
   }
 
   const scanned = new Map<number, ScannedArticle[]>();
-  for (const p of texts) if (pages[p.pdfPage - 1].printed !== null) scanned.set(p.pdfPage, scanPageArticles(p));
+  for (const p of texts) if (pages[p.pdfPage - 1].printed !== null) scanned.set(p.pdfPage, scanObzorPage(p));
 
   const toc = tocRecords(tocPages, links, pages, scanned);
   if (toc.records.length === 0) issues.push({ level: 'error', message: 'Оглавление не найдено' });
@@ -187,7 +200,10 @@ export function parseObzorDoc(texts: PageText[], links: PdfLinkAnnot[], o: Overr
     issues.push({ level: 'error', message: `Не сопоставлено со страницей ${unmapped.size} из ${toc.records.length} строк оглавления (> 10%)` });
   }
 
-  const applied = applyOverrides(pages, merged.articles, o);
+  // A suffixed id is its own number: "5023RU" and "5023RS" are different kits.
+  const articles = merged.articles.map(a => (/^\d{4}[A-Z]{2}$/.test(a.id) ? { ...a, numbers: [a.id] } : a));
+
+  const applied = applyOverrides(pages, articles, o);
   issues.push(...applied.issues);
 
   return { pages: applied.pages, articles: applied.articles, tocPdfPage: tocPages[0]?.pdfPage, issues };
