@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { CatalogData } from '../../parser/types';
+import type { CatalogData, PageLink } from '../../parser/types';
+import { articleHomesOf, resolveArticleLink, type ArticleHomes } from '../../parser/pageLinks';
 import { loadPdf, type PDFDocumentProxy } from '../pdf';
 import { Viewer } from '../viewer/Viewer';
 import type { Target, UserStore } from '../userStore';
-import type { Via } from '../router';
+import { viewHref, type Via } from '../router';
+import { createReturnStack } from '../viewer/returnStack';
 import { pageLabel } from '../labels';
 
 function usePdf(getBlob: () => Promise<Blob | null>, deps: unknown[]) {
@@ -39,17 +41,31 @@ function useToast() {
   return { toast: msg ? <div class="toast" role="status">{msg}</div> : null, show };
 }
 
+const homesCache = new WeakMap<CatalogData, ArticleHomes>();
+
+function homesOf(catalog: CatalogData): ArticleHomes {
+  let homes = homesCache.get(catalog);
+  if (!homes) homesCache.set(catalog, (homes = articleHomesOf(catalog.articles, catalog.documents.map(d => d.id))));
+  return homes;
+}
+
 interface CatalogViewProps {
   catalog: CatalogData; pdfs: Record<string, Blob>; doc: string; pdfPage: number;
   hl?: string; via?: Via; user: UserStore;
 }
 
-export function CatalogView({ catalog, pdfs, doc, pdfPage, hl, user }: CatalogViewProps) {
+export function CatalogView({ catalog, pdfs, doc, pdfPage, hl, via, user }: CatalogViewProps) {
   const docInfo = catalog.documents.find(d => d.id === doc);
   const blob = pdfs[doc] ?? null;
   const { doc: pdf, error } = usePdf(async () => blob, [blob]);
-  const [cur, setCur] = useState(pdfPage);
+  const cur = useRef(pdfPage); // the page on screen
+  const [page, setPage] = useState(pdfPage); // same, for rendering the header
   const { toast, show } = useToast();
+  const [stack] = useState(() => createReturnStack(sessionStorage));
+  const [back] = useState(() => {
+    stack.onEnter({ doc, pdfPage }, via);
+    return stack.peek();
+  });
   if (!docInfo) return <p class="error screen">Документ не найден</p>;
 
   const article = hl ? catalog.articles.find(a => a.id === hl) : undefined;
@@ -71,7 +87,25 @@ export function CatalogView({ catalog, pdfs, doc, pdfPage, hl, user }: CatalogVi
     };
   };
 
-  const i = info(cur);
+  const follow = (l: PageLink) => {
+    const target = l.kind === 'goto'
+      ? { doc, pdfPage: l.pdfPage }
+      : resolveArticleLink(l.articleId, doc, homesOf(catalog));
+    if (!target) return;
+    // "Back" must return to the page on screen, not the one the viewer was opened at.
+    // replaceState (unlike location.replace) fires no hashchange of its own.
+    history.replaceState(history.state, '', viewHref(doc, cur.current));
+    stack.push({ doc, pdfPage: cur.current });
+    location.hash = viewHref(target.doc, target.pdfPage, { hl: l.kind === 'article' ? l.articleId : undefined, via: 'link' });
+  };
+
+  const backDoc = back && catalog.documents.find(d => d.id === back.doc);
+  const goBack = () => {
+    const to = stack.pop();
+    if (to) location.replace(viewHref(to.doc, to.pdfPage, { via: 'back' }));
+  };
+
+  const i = info(page);
   const header = [i?.system && i.system !== 'all' ? `IVAPER ${i.system}` : '', i?.section ?? '']
     .filter(Boolean).join(' › ');
 
@@ -87,13 +121,21 @@ export function CatalogView({ catalog, pdfs, doc, pdfPage, hl, user }: CatalogVi
         header={header || undefined}
         tag={doc}
         labelOf={labelOf}
+        linksOf={p => docInfo.links[p] ?? []}
+        onLink={follow}
+        footer={back && backDoc ? (
+          <button class="viewer-return" onClick={goBack}>
+            ‹ Вернуться к {pageLabel(backDoc, back.pdfPage)}{back.doc === doc ? '' : ` (${back.doc})`}
+          </button>
+        ) : undefined}
         onPageChange={p => {
-          setCur(p);
+          cur.current = p;
+          setPage(p);
           const d = describe(p);
           user.pushRecent(d.target, d.title).catch(() => {});
         }}
         onBookmark={() => {
-          const d = describe(cur);
+          const d = describe(cur.current);
           user.addBookmark(d.target, d.title).then(() => show('Добавлено в закладки'), () => {});
         }}
       />

@@ -1,4 +1,6 @@
+import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import type { PageLink } from '../../parser/types';
 import type { PDFDocumentProxy } from '../pdf';
 import { PdfPage } from './PdfPage';
 import { fitScale } from './canvasSize';
@@ -15,11 +17,15 @@ export interface ViewerProps {
   labelOf: (pdfPage: number) => string;
   onPageChange: (pdfPage: number) => void;
   onBookmark: () => void;
+  linksOf?: (pdfPage: number) => PageLink[];
+  onLink?: (l: PageLink) => void;
+  footer?: ComponentChildren;
 }
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 4;
 const SWIPE_PX = 60;
+const TAP_SLOP_PX = 10; // a finger that moved further was dragging, not tapping
 
 export function Viewer(props: ViewerProps) {
   const { doc, pageCount, header, tag, labelOf, highlight } = props;
@@ -31,7 +37,7 @@ export function Viewer(props: ViewerProps) {
   const inner = useRef<HTMLDivElement>(null);
   const zoomRef = useRef(1);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef({ startX: 0, startY: 0, startDist: 0, pinching: false, ratio: 1 });
+  const gesture = useRef({ startX: 0, startY: 0, startDist: 0, pinching: false, ratio: 1, moved: false });
 
   useEffect(() => {
     const el = body.current;
@@ -72,9 +78,9 @@ export function Viewer(props: ViewerProps) {
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gesture.current;
     if (pointers.current.size === 1) {
-      g.startX = e.clientX; g.startY = e.clientY; g.pinching = false; g.ratio = 1;
+      g.startX = e.clientX; g.startY = e.clientY; g.pinching = false; g.ratio = 1; g.moved = false;
     } else if (pointers.current.size === 2) {
-      g.pinching = true; g.startDist = dist();
+      g.pinching = true; g.startDist = dist(); g.moved = true;
     }
   };
   const onMove = (e: PointerEvent) => {
@@ -82,6 +88,7 @@ export function Viewer(props: ViewerProps) {
     if (!prev) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gesture.current;
+    if (Math.hypot(e.clientX - g.startX, e.clientY - g.startY) > TAP_SLOP_PX) g.moved = true;
     if (!g.pinching && pointers.current.size === 1 && body.current) {
       // touch-action: none disables native scrolling, so scroll manually:
       // zoomed = free pan; zoom 1 = vertical only (horizontal is the page swipe, handled in onUp)
@@ -128,6 +135,10 @@ export function Viewer(props: ViewerProps) {
       if (Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? page + 1 : page - 1);
     }
   };
+  // the click that follows a drag or a pinch is not a tap
+  const follow = (l: PageLink) => {
+    if (!gesture.current.moved) props.onLink?.(l);
+  };
   const label = labelOf(page);
   const path = header ? `${header} › ${label}` : label;
   const slots: number[] = [];
@@ -151,11 +162,13 @@ export function Viewer(props: ViewerProps) {
         <div ref={inner}>
           {slots.map((p) => (
             <div key={p} class={p === page ? 'viewer-slot cur' : 'viewer-slot'}>
-              <PdfPage doc={doc} pdfPage={p} scale={scale} highlight={p === props.initialPage ? highlight : undefined} />
+              <PdfPage doc={doc} pdfPage={p} scale={scale} highlight={p === props.initialPage ? highlight : undefined}
+                links={props.linksOf?.(p)} onLink={follow} />
             </div>
           ))}
         </div>
       </div>
+      {props.footer}
       <div class="viewer-nav">
         <button aria-label="Назад" disabled={page <= 1} onClick={() => go(page - 1)}>‹</button>
         <span>{label}</span>

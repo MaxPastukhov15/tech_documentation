@@ -1,15 +1,19 @@
 import { useEffect, useRef } from 'preact/hooks';
 import type { PDFDocumentProxy } from '../pdf';
 import { pdfjs } from '../pdf';
+import type { PageLink } from '../../parser/types';
+import { LinkLayer } from './LinkLayer';
 
 export interface PdfPageProps {
   doc: PDFDocumentProxy;
   pdfPage: number; // 1-based
   scale: number; // device-pixel render scale (canvas pixels per PDF unit)
   highlight?: string[];
+  links?: PageLink[];
+  onLink?: (l: PageLink) => void;
 }
 
-export function PdfPage({ doc, pdfPage, scale, highlight }: PdfPageProps) {
+export function PdfPage({ doc, pdfPage, scale, highlight, links, onLink }: PdfPageProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const textBox = useRef<HTMLDivElement>(null);
@@ -86,6 +90,7 @@ export function PdfPage({ doc, pdfPage, scale, highlight }: PdfPageProps) {
     <div class="pdf-page" ref={box}>
       <canvas ref={canvas} />
       <div class="textLayer" ref={textBox} />
+      {links && links.length > 0 && onLink && <LinkLayer links={links} onLink={onLink} />}
     </div>
   );
 }
