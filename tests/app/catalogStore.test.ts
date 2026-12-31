@@ -205,6 +205,41 @@ describe('catalogStore', () => {
     expect(await store.hasLegacyCatalog()).toBe(false);
   });
 
+  /** A device with the old 2027 file and a server whose new 2027 file is the same. */
+  async function sameOld2027() {
+    const { db, store } = await freshStore();
+    await seedOldStore(db);
+    await db.put('blobs', new Blob([pdfBytes(120)]), 'catalog:pdf');
+    const hash = hashOf(pdfBytes(120));
+    const server = makeServer('v1', '2027-01-01T00:00:00Z', { docs: [{ id: '2027', hash, size: 120 }] });
+    return { db, store, server, hash };
+  }
+
+  it('migration stores a new copy of the reused pdf, not the blob read from the database', async () => {
+    const { store, server, hash } = await sameOld2027();
+    const read = vi.spyOn(Blob.prototype, 'arrayBuffer');
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+    expect(await store.checkForUpdate('/', server.fetchFn)).toBe('updated');
+    const old = read.mock.contexts[0];
+    const written = put.mock.calls.find(c => c[1] === `pdf:${hash}`)![0] as Blob;
+    read.mockRestore();
+    put.mockRestore();
+    expect(written).toBeInstanceOf(Blob);
+    expect(written).not.toBe(old);
+    expect(written.size).toBe(120);
+    expect(server.pdfCalls()).toEqual([]);
+  });
+
+  it('migration downloads when the old pdf cannot be read', async () => {
+    const { store, server, hash } = await sameOld2027();
+    const read = vi.spyOn(Blob.prototype, 'arrayBuffer').mockRejectedValueOnce(new Error('NotReadableError'));
+    const result = await store.checkForUpdate('/', server.fetchFn);
+    read.mockRestore();
+    expect(result).toBe('updated');
+    expect(server.pdfCalls()).toEqual([`/data/2027-${hash}.pdf`]);
+    expect((await store.current())?.pdfs['2027'].size).toBe(120);
+  });
+
   it('migration downloads when old pdf hash differs', async () => {
     const { db, store } = await freshStore();
     await seedOldStore(db);

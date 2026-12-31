@@ -26,14 +26,10 @@ const ACTIVE_JSON = 'catalog:json';
 const OLD_PDF = 'catalog:pdf';
 const pdfKey = (hash: string) => `pdf:${hash}`;
 
-/** The same short hash the catalog build gives a PDF; null where it cannot be computed (not https). */
-async function shortHash(blob: Blob): Promise<string | null> {
-  try {
-    const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
-    return Array.from(new Uint8Array(digest, 0, 6), b => b.toString(16).padStart(2, '0')).join('');
-  } catch {
-    return null;
-  }
+/** The same short hash the catalog build gives a PDF. Throws where it cannot be computed (not https). */
+async function shortHash(bytes: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest, 0, 6), b => b.toString(16).padStart(2, '0')).join('');
 }
 
 function joinUrl(base: string, path: string): string {
@@ -101,13 +97,19 @@ export function createCatalogStore(db: IDBPDatabase): CatalogStore {
       let missing = manifest.pdfs.filter(p => !stored.has(pdfKey(p.hash)));
       // the single-PDF app's file may be one of the new ones: no need to download it again
       let reused: { hash: string; blob: Blob } | undefined;
-      const old = (await db.get('blobs', OLD_PDF)) as Blob | undefined;
-      if (old && missing.some(p => p.bytes === old.size)) {
-        const hash = await shortHash(old);
-        if (missing.some(p => p.bytes === old.size && p.hash === hash)) {
-          reused = { hash: hash!, blob: old };
-          missing = missing.filter(p => p.hash !== hash);
+      try {
+        const old = (await db.get('blobs', OLD_PDF)) as Blob | undefined;
+        if (old && missing.some(p => p.bytes === old.size)) {
+          const bytes = await old.arrayBuffer();
+          const hash = await shortHash(bytes);
+          if (missing.some(p => p.bytes === old.size && p.hash === hash)) {
+            // a copy in memory: WebKit may fail to store a Blob it has read from IndexedDB
+            reused = { hash, blob: new Blob([bytes], { type: old.type }) };
+            missing = missing.filter(p => p.hash !== hash);
+          }
         }
+      } catch {
+        // the old file is only a shortcut: download instead
       }
       const [jsonBlob, ...pdfBlobs] = await Promise.all(
         [manifest.catalogFile, ...missing.map(p => p.file)].map(file => download(baseUrl, fetchFn, file)),
