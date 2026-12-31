@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/preact';
 
 vi.mock('../../src/app/viewer/Viewer', () => ({ Viewer: () => null }));

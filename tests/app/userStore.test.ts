@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vite-plus/test';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { openDb } from '../../src/app/db';
 import { createUserStore, resolveTarget, type Target } from '../../src/app/userStore';

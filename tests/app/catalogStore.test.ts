@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'vite-plus/test';
 import { openDb } from '../../src/app/db';
 import { createCatalogStore } from '../../src/app/catalogStore';
 

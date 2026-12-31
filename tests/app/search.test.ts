@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'vite-plus/test';
 import { normalize, search } from '../../src/app/search';
 import type { Article, CatalogData } from '../../src/parser/types';
 
