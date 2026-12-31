@@ -40,7 +40,7 @@ describe('real catalog', () => {
   let merged: ReturnType<typeof mergeArticles>;
   let scanned: ReturnType<typeof scanAllPages>;
   beforeAll(async () => {
-    pages = await extractPages(new Uint8Array(readFileSync('catalog/catalog.pdf')));
+    pages = (await extractPages(new Uint8Array(readFileSync('catalog/catalog.pdf')))).pages;
     infos = assignSections(pages, detectPrintedNumbers(pages).printed);
     idx = parseArticleIndex(pages)!;
     scanned = scanAllPages(pages, infos.map(i => i.printed));

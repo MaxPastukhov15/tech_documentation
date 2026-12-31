@@ -13,8 +13,8 @@ import type { CatalogStore } from '../../src/app/catalogStore';
 const catalog: CatalogData = {
   version: '1', publishedAt: '2026-01-02T00:00:00Z', pdfFile: 'c.pdf', layout: 'ivaper', tree: [],
   pages: [
-    { pdfPage: 25, printed: '33', system: '70', section: 'Штапик', tile: 'shtapik' },
-    { pdfPage: 26, printed: '34', system: '70', section: 'Рамы', tile: 'ramy' },
+    { pdfPage: 25, printed: '33', system: '70', section: 'Штапик', tiles: ['shtapik'] },
+    { pdfPage: 26, printed: '34', system: '70', section: 'Рамы', tiles: ['ramy'] },
   ],
   articles: [
     { id: '3486', numbers: ['3486'], name: 'Соединитель импоста', pdfPage: 25, alsoOn: [26], system: '70' },

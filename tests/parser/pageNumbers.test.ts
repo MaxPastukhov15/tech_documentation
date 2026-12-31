@@ -9,7 +9,7 @@ const UNDETECTED = [3, 6, 8];
 describe('detectPrintedNumbers', () => {
   let pages: PageText[];
   beforeAll(async () => {
-    pages = await extractPages(new Uint8Array(readFileSync('catalog/catalog.pdf')));
+    pages = (await extractPages(new Uint8Array(readFileSync('catalog/catalog.pdf')))).pages;
   }, 60000);
 
   it('detects offset and printed numbers on the real catalog', () => {

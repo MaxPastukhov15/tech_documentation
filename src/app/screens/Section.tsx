@@ -8,7 +8,7 @@ const sysLabel = (s: string) => (s === 'all' ? 'Все системы' : `IVAPER
 
 export function Section({ catalog, tileId, system }: Props) {
   const title = TILES.find(t => t.id === tileId)?.label ?? 'Раздел';
-  const all = catalog.pages.filter(p => p.tile === tileId);
+  const all = catalog.pages.filter(p => p.tiles.some(t => t === tileId));
   const systems = [...new Set(all.map(p => p.system).filter((s): s is NonNullable<typeof s> => s !== null))];
   const showSystems = !system && systems.length > 1;
   const pages = system ? all.filter(p => p.system === system) : all;

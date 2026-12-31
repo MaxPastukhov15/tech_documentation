@@ -15,9 +15,9 @@ const fresh = async () => {
 const catalog = (over: Partial<CatalogData> = {}): CatalogData => ({
   version: '2', publishedAt: '2026-01-01T00:00:00Z', pdfFile: 'c.pdf', layout: 'generic',
   pages: [
-    { pdfPage: 1, printed: null, system: null, section: null, tile: null },
-    { pdfPage: 2, printed: '55', system: null, section: null, tile: null },
-    { pdfPage: 3, printed: null, system: null, section: null, tile: null },
+    { pdfPage: 1, printed: null, system: null, section: null, tiles: [] },
+    { pdfPage: 2, printed: '55', system: null, section: null, tiles: [] },
+    { pdfPage: 3, printed: null, system: null, section: null, tiles: [] },
   ],
   articles: [{ id: '1052', numbers: ['1052'], name: 'x', pdfPage: 27, alsoOn: [], system: null }],
   tree: [],

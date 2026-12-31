@@ -1,12 +1,9 @@
 import { createHash } from 'node:crypto';
 import { extractPages } from './extract';
-import { detectPrintedNumbers } from './pageNumbers';
-import { assignSections, buildTree } from './sections';
-import { mergeArticles, parseArticleIndex, scanAllPages } from './articles';
-import { applyOverrides, type Overrides } from './overrides';
-import type { Article, BuildIssue, CatalogData, PageInfo } from './types';
-
-const MAX_BAD_SHARE = 0.1;
+import { buildTree } from './sections';
+import { parseIvaperDoc } from './ivaperDoc';
+import type { Overrides } from './overrides';
+import type { BuildIssue, CatalogData } from './types';
 
 function emptyCatalog(layout: 'ivaper' | 'generic'): CatalogData {
   return { version: '', publishedAt: '', pdfFile: '', layout, pages: [], articles: [], tree: [] };
@@ -18,44 +15,14 @@ export async function buildCatalog(
   now: Date,
 ): Promise<{ catalog: CatalogData; issues: BuildIssue[] }> {
   const layout = o.layout ?? 'ivaper';
-  const issues: BuildIssue[] = [];
   let texts;
   try {
-    texts = await extractPages(pdf);
+    texts = (await extractPages(pdf)).pages;
   } catch (e) {
-    issues.push({ level: 'error', message: `PDF не читается: ${e instanceof Error ? e.message : String(e)}` });
+    const issues: BuildIssue[] = [{ level: 'error', message: `PDF не читается: ${e instanceof Error ? e.message : String(e)}` }];
     return { catalog: emptyCatalog(layout), issues };
   }
-
-  const printed = detectPrintedNumbers(texts).printed;
-  let pages: PageInfo[] = assignSections(texts, printed);
-  if (layout === 'generic') pages = pages.map(p => ({ ...p, tile: null }));
-
-  const textPages = texts.filter(p => p.lines.length > 0).length;
-  const undetected = texts.filter((p, i) => p.lines.length > 0 && printed[i] === null).length;
-  if (textPages > 0 && undetected / textPages > MAX_BAD_SHARE) {
-    issues.push({ level: 'error', message: `Печатный номер не определён у ${undetected} из ${textPages} страниц с текстом (> 10%)` });
-  }
-
-  const index = parseArticleIndex(texts);
-  const scanned = scanAllPages(texts, printed);
-  let articles: Article[];
-  if (index === null) {
-    if (layout === 'ivaper') issues.push({ level: 'error', message: 'Перечень артикулов не найден' });
-    articles = mergeArticles([], scanned, pages).articles;
-  } else {
-    const merged = mergeArticles(index, scanned, pages);
-    articles = merged.articles;
-    const unmapped = new Set(merged.unmapped);
-    // Individual unmapped records are only warnings; the aggregate gate below decides. Other errors stay errors.
-    for (const i of merged.issues) issues.push(unmapped.has(i) ? { ...i, level: 'warning' } : i);
-    if (index.length > 0 && unmapped.size / index.length > MAX_BAD_SHARE) {
-      issues.push({ level: 'error', message: `Не сопоставлено со страницей ${unmapped.size} из ${index.length} артикулов перечня (> 10%)` });
-    }
-  }
-
-  const applied = applyOverrides(pages, articles, o);
-  issues.push(...applied.issues);
+  const doc = parseIvaperDoc(texts, o);
 
   const version = createHash('sha256').update(pdf).update(JSON.stringify(o)).digest('hex').slice(0, 12);
   const catalog: CatalogData = {
@@ -63,9 +30,9 @@ export async function buildCatalog(
     publishedAt: now.toISOString(),
     pdfFile: `catalog-${version}.pdf`,
     layout,
-    pages: applied.pages,
-    articles: applied.articles,
-    tree: buildTree(applied.pages),
+    pages: doc.pages,
+    articles: doc.articles,
+    tree: buildTree(doc.pages),
   };
-  return { catalog, issues };
+  return { catalog, issues: doc.issues };
 }

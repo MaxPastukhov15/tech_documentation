@@ -7,7 +7,7 @@ const art = (id: string, numbers: string[], name: string, pdfPage = 1): Article 
 
 const catalog: CatalogData = {
   version: '1', publishedAt: '', pdfFile: '', layout: 'ivaper',
-  pages: [{ pdfPage: 1, printed: '7', system: null, section: null, tile: null }],
+  pages: [{ pdfPage: 1, printed: '7', system: null, section: null, tiles: [] }],
   tree: [],
   articles: [
     art('3486', ['3486'], 'Профиль'),
