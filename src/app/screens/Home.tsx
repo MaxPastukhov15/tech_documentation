@@ -2,7 +2,8 @@ import { useEffect, useState } from 'preact/hooks';
 import type { CatalogData } from '../../parser/types';
 import { TILES } from '../../parser/sections';
 import { search, type OwnPageText, type SearchHit } from '../search';
-import { viewCatalogHref, viewOwnHref } from '../router';
+import { viewHref, viewOwnHref } from '../router';
+import { pageLabel } from '../labels';
 
 interface Props {
   catalog: CatalogData | null;
@@ -19,11 +20,13 @@ export function Home({ catalog, loadOwnText }: Props) {
     return () => { alive = false; };
   }, []);
 
-  const printedOf = (pdfPage: number) =>
-    catalog?.pages.find(p => p.pdfPage === pdfPage)?.printed ?? String(pdfPage);
+  const labelOf = (docId: string, pdfPage: number) => {
+    const doc = catalog?.documents.find(d => d.id === docId);
+    return doc ? pageLabel(doc, pdfPage) : String(pdfPage);
+  };
   const hasQuery = q.trim() !== '';
   const res = hasQuery ? search(q, catalog, ownText) : { catalog: [] as SearchHit[], own: [] as SearchHit[] };
-  const tiles = TILES.filter(t => catalog?.pages.some(p => p.tiles.includes(t.id)));
+  const tiles = TILES.filter(t => catalog?.documents.some(d => d.pages.some(p => p.tiles.includes(t.id))));
 
   return (
     <div class="screen">
@@ -36,14 +39,14 @@ export function Home({ catalog, loadOwnText }: Props) {
           {res.catalog.length === 0 && res.own.length === 0 && <p class="note">Ничего не найдено</p>}
           {res.catalog.length > 0 && <h2>Каталог</h2>}
           {res.catalog.map(h => h.kind === 'article' && (
-            <a class="row hit" key={h.article.id} href={viewCatalogHref(h.article.pdfPage, h.article.id)}>
+            <a class="row hit" key={`${h.article.id}:${h.loc.doc}`} href={viewHref(h.loc.doc, h.loc.pdfPage, { hl: h.article.id })}>
               <span>
-                {h.article.id} {h.article.name}
-                {h.article.system && h.article.system !== 'all' ? ` · IVAPER ${h.article.system}` : ''}
-                {h.printed ? ` · стр. ${h.printed}` : ''}
+                {h.article.id} {h.loc.name}
+                {h.loc.system && h.loc.system !== 'all' ? ` · IVAPER ${h.loc.system}` : ''}
+                {` · ${h.label}`}
               </span>
-              {h.article.alsoOn.length > 0 && (
-                <small>также: {h.article.alsoOn.map(p => `стр. ${printedOf(p)}`).join(', ')}</small>
+              {h.loc.alsoOn.length > 0 && (
+                <small>также: {h.loc.alsoOn.map(p => labelOf(h.loc.doc, p)).join(', ')}</small>
               )}
             </a>
           ))}

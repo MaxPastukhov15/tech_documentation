@@ -1,14 +1,17 @@
 import { describe, it, expect } from 'vite-plus/test';
 import { normalize, search } from '../../src/app/search';
-import type { Article, CatalogData } from '../../src/parser/types';
+import type { Article, CatalogData, DocInfo } from '../../src/parser/types';
 
-const art = (id: string, numbers: string[], name: string, pdfPage = 1): Article =>
-  ({ id, numbers, name, pdfPage, alsoOn: [], system: null });
+const art = (id: string, numbers: string[], name: string): Article =>
+  ({ id, numbers, locations: [{ doc: '2027', name, pdfPage: 1, alsoOn: [], system: null }] });
+const docInfo = (id: string, layout: 'obzor' | 'ivaper', printed: string): DocInfo => ({
+  id, title: id, layout, pdfFile: '', pdfBytes: 0, pdfHash: id, links: {},
+  pages: [{ pdfPage: 1, printed, system: null, section: null, tiles: [] }],
+});
 
 const catalog: CatalogData = {
-  version: '1', publishedAt: '', pdfFile: '', layout: 'ivaper',
-  pages: [{ pdfPage: 1, printed: '7', system: null, section: null, tiles: [] }],
-  tree: [],
+  version: '1', publishedAt: '', tree: [],
+  documents: [docInfo('2021', 'obzor', '2.09'), docInfo('2027', 'ivaper', '7')],
   articles: [
     art('3486', ['3486'], 'Профиль'),
     art('3005 EURO', ['3005'], 'Уплотнитель евро'),
@@ -18,6 +21,12 @@ const catalog: CatalogData = {
     art('1200 040', ['1200 040'], 'Плоская планка 40 мм'),
     art('1200 050', ['1200 050'], 'Плоская планка 50 мм'),
     art('Рихтовочная пластина', [], 'Рихтовочная пластина'),
+    {
+      id: '1041', numbers: ['1041'], locations: [
+        { doc: '2021', name: 'импост 83 мм', pdfPage: 1, alsoOn: [], system: null },
+        { doc: '2027', name: 'Средник', pdfPage: 1, alsoOn: [], system: null },
+      ],
+    },
   ],
 };
 const ids = (q: string) => search(q, catalog, []).catalog.map(h => h.kind === 'article' ? h.article.id : '');
@@ -45,11 +54,24 @@ describe('search', () => {
   it('finds numberless by name', () => {
     expect(ids('рихтов')).toEqual(['Рихтовочная пластина']);
   });
-  it('printed page, empty query, null catalog', () => {
+  it('page label, empty query, null catalog', () => {
     const h = search('3486', catalog, []).catalog[0];
-    expect(h.kind === 'article' && h.printed).toBe('7');
+    expect(h.kind === 'article' && h.label).toBe('стр. 7');
     expect(search('  ', catalog, [])).toEqual({ catalog: [], own: [] });
     expect(search('x', null, []).catalog).toEqual([]);
+  });
+  it('article in both documents gives two hits, 2021 first', () => {
+    const hits = search('1041', catalog, []).catalog;
+    expect(hits.map(h => h.kind === 'article' && [h.article.id, h.loc.doc, h.label])).toEqual([
+      ['1041', '2021', '2.09'], ['1041', '2027', 'стр. 7'],
+    ]);
+  });
+  it('matches the name of any location', () => {
+    expect(ids('средник')).toEqual(['1041', '1041']);
+    expect(ids('импост')).toEqual(['1041', '1041']);
+  });
+  it('limit counts rows', () => {
+    expect(search('1041', catalog, [], 1).catalog).toHaveLength(1);
   });
   it('own pages with snippet', () => {
     const own = [{ fileId: 'f', fileName: 'F', pdfPage: 2, text: 'Рабочее давление 5 бар' }];

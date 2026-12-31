@@ -1,7 +1,12 @@
+import { LEGACY_DOC } from './labels';
+
+/** `via` tells how the page was reached: by tapping a link on a page or by going back. */
+export type Via = 'link' | 'back';
+
 export type Route =
   | { name: 'home' }
   | { name: 'tile'; tileId: string; system?: string }
-  | { name: 'viewCatalog'; pdfPage: number; hl?: string }
+  | { name: 'view'; doc: string; pdfPage: number; hl?: string; via?: Via }
   | { name: 'viewOwn'; fileId: string; pdfPage: number }
   | { name: 'bookmarks' }
   | { name: 'files' }
@@ -23,12 +28,21 @@ export function parseHash(hash: string): Route {
       if (seg[1]) return { name: 'tile', tileId: seg[1], system: seg[2] };
       break;
     case 'view': {
-      if (seg[1] === 'catalog') {
-        const p = num(seg[2]);
-        if (p) return { name: 'viewCatalog', pdfPage: p, hl: query.get('hl') ?? undefined };
-      } else if (seg[1] === 'own' && seg[2]) {
+      if (seg[1] === 'own') {
         const p = num(seg[3]);
-        if (p) return { name: 'viewOwn', fileId: seg[2], pdfPage: p };
+        if (seg[2] && p) return { name: 'viewOwn', fileId: seg[2], pdfPage: p };
+      } else if (seg[1]) {
+        const p = num(seg[2]);
+        const via = query.get('via');
+        if (p) {
+          return {
+            name: 'view',
+            doc: seg[1] === 'catalog' ? LEGACY_DOC : seg[1],
+            pdfPage: p,
+            hl: query.get('hl') ?? undefined,
+            via: via === 'link' || via === 'back' ? via : undefined,
+          };
+        }
       }
       break;
     }
@@ -40,8 +54,13 @@ export function parseHash(hash: string): Route {
   return { name: 'home' };
 }
 
-export const viewCatalogHref = (pdfPage: number, hl?: string) =>
-  `#/view/catalog/${pdfPage}` + (hl ? `?hl=${encodeURIComponent(hl)}` : '');
+export function viewHref(doc: string, pdfPage: number, opts: { hl?: string; via?: Via } = {}): string {
+  const query = [
+    opts.hl ? `hl=${encodeURIComponent(opts.hl)}` : '',
+    opts.via ? `via=${opts.via}` : '',
+  ].filter(Boolean).join('&');
+  return `#/view/${encodeURIComponent(doc)}/${pdfPage}` + (query ? `?${query}` : '');
+}
 export const viewOwnHref = (fileId: string, pdfPage: number) =>
   `#/view/own/${encodeURIComponent(fileId)}/${pdfPage}`;
 
