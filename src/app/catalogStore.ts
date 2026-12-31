@@ -4,7 +4,8 @@ import type { CatalogData, Manifest } from '../parser/types';
 export type UpdateResult = 'updated' | 'up-to-date' | 'failed' | 'offline';
 
 export interface CatalogStore {
-  current(): Promise<{ catalog: CatalogData; pdf: Blob } | null>;
+  /** `pdfs` is keyed by document id. */
+  current(): Promise<{ catalog: CatalogData; pdfs: Record<string, Blob> } | null>;
   checkForUpdate(baseUrl: string, fetchFn?: typeof fetch): Promise<UpdateResult>;
   pendingNotice(): Promise<string | null>;
   ackNotice(): Promise<void>;
@@ -13,14 +14,16 @@ export interface CatalogStore {
 
 /*
  * Keys. kv: 'active' (version string), 'notice' (publishedAt ISO), 'lastCheck' (ISO).
- * blobs: active 'catalog:json' / 'catalog:pdf'; staged downloads 'staged:json' / 'staged:pdf'.
- * The switch is one readwrite transaction over kv+blobs: staged blobs overwrite the
- * active keys (dropping the old ones), staged keys are deleted, kv is updated.
+ * blobs: active 'catalog:json' and 'pdf:<hash>'; staged downloads 'staged:json' / 'staged:pdf:<hash>'.
+ * Only PDFs whose hash is not stored yet are downloaded. The switch is one readwrite
+ * transaction over kv+blobs: new PDFs are written, PDFs outside the new set (and the
+ * single-PDF app's 'catalog:pdf') are deleted, staged keys are deleted, kv is updated.
  */
-const ACTIVE_PDF = 'catalog:pdf';
 const ACTIVE_JSON = 'catalog:json';
-const STAGED_PDF = 'staged:pdf';
+const OLD_PDF = 'catalog:pdf';
 const STAGED_JSON = 'staged:json';
+const pdfKey = (hash: string) => `pdf:${hash}`;
+const stagedPdfKey = (hash: string) => `staged:pdf:${hash}`;
 
 function joinUrl(base: string, path: string): string {
   return base.replace(/\/+$/, '') + '/' + path.replace(/^\/+/, '');
@@ -35,11 +38,41 @@ function formatNotice(publishedAt: string): string {
 export function createCatalogStore(db: IDBPDatabase): CatalogStore {
   let inFlight: Promise<UpdateResult> | null = null;
 
+  async function blobKeys(): Promise<string[]> {
+    return (await db.getAllKeys('blobs')) as string[];
+  }
+
   async function clearStaged() {
     const tx = db.transaction('blobs', 'readwrite');
-    tx.store.delete(STAGED_PDF);
-    tx.store.delete(STAGED_JSON);
+    for (const key of (await tx.store.getAllKeys()) as string[]) {
+      if (key.startsWith('staged:')) tx.store.delete(key);
+    }
     await tx.done;
+  }
+
+  /** null if nothing is installed, a PDF is missing or the JSON is from the single-PDF app. */
+  async function current(): Promise<{ catalog: CatalogData; pdfs: Record<string, Blob> } | null> {
+    // Read everything in one transaction so a concurrent switch cannot mix two versions.
+    const tx = db.transaction('blobs');
+    const [keys, values] = await Promise.all([tx.store.getAllKeys(), tx.store.getAll()]);
+    const blobs = new Map(keys.map((k, i) => [k as string, values[i] as Blob]));
+    const jsonBlob = blobs.get(ACTIVE_JSON);
+    if (!jsonBlob) return null;
+    const catalog = JSON.parse(await jsonBlob.text()) as CatalogData;
+    if (!Array.isArray(catalog.documents)) return null;
+    const pdfs: Record<string, Blob> = {};
+    for (const doc of catalog.documents) {
+      const pdf = blobs.get(pdfKey(doc.pdfHash));
+      if (!pdf) return null;
+      pdfs[doc.id] = pdf;
+    }
+    return { catalog, pdfs };
+  }
+
+  async function download(baseUrl: string, fetchFn: typeof fetch, file: string): Promise<Blob> {
+    const res = await fetchFn(joinUrl(baseUrl, 'data/' + file));
+    if (!res.ok) throw new Error('download failed');
+    return res.blob();
   }
 
   async function run(baseUrl: string, fetchFn: typeof fetch): Promise<UpdateResult> {
@@ -49,30 +82,33 @@ export function createCatalogStore(db: IDBPDatabase): CatalogStore {
       await db.put('kv', new Date().toISOString(), 'lastCheck');
       if (!res.ok) return 'failed';
       const manifest = (await res.json()) as Manifest;
+      if (!Array.isArray(manifest.pdfs)) return 'failed';
       const active = (await db.get('kv', 'active')) as string | undefined;
-      if (manifest.version === active) return 'up-to-date';
+      if (manifest.version === active && (await current())) return 'up-to-date';
 
-      const [jsonRes, pdfRes] = await Promise.all([
-        fetchFn(joinUrl(baseUrl, 'data/' + manifest.catalogFile)),
-        fetchFn(joinUrl(baseUrl, 'data/' + manifest.pdfFile)),
-      ]);
-      if (!jsonRes.ok || !pdfRes.ok) throw new Error('download failed');
-      const jsonBlob = await jsonRes.blob();
-      const pdfBlob = await pdfRes.blob();
+      const stored = new Set(await blobKeys());
+      const missing = manifest.pdfs.filter(p => !stored.has(pdfKey(p.hash)));
+      const [jsonBlob, ...pdfBlobs] = await Promise.all(
+        [manifest.catalogFile, ...missing.map(p => p.file)].map(file => download(baseUrl, fetchFn, file)),
+      );
       const stage = db.transaction('blobs', 'readwrite');
       stage.store.put(jsonBlob, STAGED_JSON);
-      stage.store.put(pdfBlob, STAGED_PDF);
+      missing.forEach((p, i) => stage.store.put(pdfBlobs[i], stagedPdfKey(p.hash)));
       await stage.done;
 
-      if (pdfBlob.size !== manifest.pdfBytes) throw new Error('pdf size mismatch');
+      if (missing.some((p, i) => pdfBlobs[i].size !== p.bytes)) throw new Error('pdf size mismatch');
       const parsed = JSON.parse(await jsonBlob.text()) as CatalogData;
       if (parsed.version !== manifest.version) throw new Error('catalog version mismatch');
+      const keep = new Set(manifest.pdfs.map(p => pdfKey(p.hash)));
+      if (!parsed.documents?.every(d => keep.has(pdfKey(d.pdfHash)))) throw new Error('catalog and manifest disagree');
 
       const tx = db.transaction(['kv', 'blobs'], 'readwrite');
-      tx.objectStore('blobs').put(jsonBlob, ACTIVE_JSON);
-      tx.objectStore('blobs').put(pdfBlob, ACTIVE_PDF);
-      tx.objectStore('blobs').delete(STAGED_JSON);
-      tx.objectStore('blobs').delete(STAGED_PDF);
+      const blobs = tx.objectStore('blobs');
+      for (const key of (await blobs.getAllKeys()) as string[]) {
+        if (key === OLD_PDF || key.startsWith('staged:') || (key.startsWith('pdf:') && !keep.has(key))) blobs.delete(key);
+      }
+      blobs.put(jsonBlob, ACTIVE_JSON);
+      missing.forEach((p, i) => blobs.put(pdfBlobs[i], pdfKey(p.hash)));
       tx.objectStore('kv').put(manifest.version, 'active');
       if (active !== undefined) tx.objectStore('kv').put(manifest.publishedAt, 'notice');
       await tx.done;
@@ -84,12 +120,7 @@ export function createCatalogStore(db: IDBPDatabase): CatalogStore {
   }
 
   return {
-    async current() {
-      const jsonBlob = (await db.get('blobs', ACTIVE_JSON)) as Blob | undefined;
-      const pdf = (await db.get('blobs', ACTIVE_PDF)) as Blob | undefined;
-      if (!jsonBlob || !pdf) return null;
-      return { catalog: JSON.parse(await jsonBlob.text()) as CatalogData, pdf };
-    },
+    current,
     checkForUpdate(baseUrl, fetchFn = (...a) => fetch(...a)) {
       if (!inFlight) inFlight = run(baseUrl, fetchFn).finally(() => { inFlight = null; });
       return inFlight;

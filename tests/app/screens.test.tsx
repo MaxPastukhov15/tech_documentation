@@ -11,21 +11,25 @@ import type { UserStore, OwnFileInfo } from '../../src/app/userStore';
 import type { CatalogStore } from '../../src/app/catalogStore';
 
 const catalog: CatalogData = {
-  version: '1', publishedAt: '2026-01-02T00:00:00Z', pdfFile: 'c.pdf', layout: 'ivaper', tree: [],
-  pages: [
-    { pdfPage: 25, printed: '33', system: '70', section: 'Штапик', tiles: ['shtapik'] },
-    { pdfPage: 26, printed: '34', system: '70', section: 'Рамы', tiles: ['ramy'] },
-  ],
-  articles: [
-    { id: '3486', numbers: ['3486'], name: 'Соединитель импоста', pdfPage: 25, alsoOn: [26], system: '70' },
-  ],
+  version: '1', publishedAt: '2026-01-02T00:00:00Z', tree: [],
+  documents: [{
+    id: '2027', title: 'Каталог 2027', layout: 'ivaper', pdfFile: 'c.pdf', pdfBytes: 1, pdfHash: 'h', links: {},
+    pages: [
+      { pdfPage: 25, printed: '33', system: '70', section: 'Штапик', tiles: ['shtapik'] },
+      { pdfPage: 26, printed: '34', system: '70', section: 'Рамы', tiles: ['ramy'] },
+    ],
+  }],
+  articles: [{
+    id: '3486', numbers: ['3486'],
+    locations: [{ doc: '2027', name: 'Соединитель импоста', pdfPage: 25, alsoOn: [26], system: '70' }],
+  }],
 };
 
 function makeDeps(over: {
   current?: unknown; check?: string; notice?: string | null; files?: OwnFileInfo[];
 } = {}) {
   const catalogStore = {
-    current: vi.fn(async () => ('current' in over ? over.current : { catalog, pdf: new Blob() })),
+    current: vi.fn(async () => ('current' in over ? over.current : { catalog, pdfs: { '2027': new Blob() } })),
     checkForUpdate: vi.fn(async () => over.check ?? 'up-to-date'),
     pendingNotice: vi.fn(async () => over.notice ?? null),
     ackNotice: vi.fn(async () => {}),
@@ -65,7 +69,7 @@ describe('screens', () => {
     const input = await screen.findByRole('searchbox');
     fireEvent.input(input, { target: { value: '348' } });
     const link = (await screen.findByText(/3486/)).closest('a')!;
-    expect(link.getAttribute('href')).toBe('#/view/catalog/25?hl=3486');
+    expect(link.getAttribute('href')).toBe('#/view/2027/25?hl=3486');
   });
 
   it('shows only tiles that have pages', async () => {

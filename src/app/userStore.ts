@@ -1,11 +1,16 @@
 import type { IDBPDatabase } from 'idb';
 import type { CatalogData } from '../parser/types';
 import { openPdfText } from '../parser/extract';
+import { LEGACY_DOC } from './labels';
+
+export { LEGACY_DOC };
 
 export type Target =
-  | { source: 'catalog'; articleId?: string; printed?: string; pdfPage: number }
+  /** `doc` is absent in records saved before there were several documents: LEGACY_DOC. */
+  | { source: 'catalog'; doc?: string; articleId?: string; printed?: string; pdfPage: number }
   | { source: 'own'; fileId: string; pdfPage: number };
-export type Resolved = { ok: true; pdfPage: number } | { ok: false; reason: 'missing' };
+/** For own files `doc` is the file id. */
+export type Resolved = { ok: true; doc: string; pdfPage: number } | { ok: false; reason: 'missing' };
 
 export interface Bookmark { id: string; title: string; target: Target; at: number }
 export interface Recent { id: string; title: string; target: Target; at: number }
@@ -28,26 +33,30 @@ const MAX_RECENTS = 20;
 
 export function targetKey(t: Target): string {
   if (t.source === 'own') return `own:${t.fileId}:${t.pdfPage}`;
-  if (t.articleId) return `catalog:a:${t.articleId}`;
-  if (t.printed) return `catalog:p:${t.printed}`;
-  return `catalog:pg:${t.pdfPage}`;
+  const prefix = t.doc && t.doc !== LEGACY_DOC ? `catalog:${t.doc}` : 'catalog';
+  if (t.articleId) return `${prefix}:a:${t.articleId}`;
+  if (t.printed) return `${prefix}:p:${t.printed}`;
+  return `${prefix}:pg:${t.pdfPage}`;
 }
 
 export function resolveTarget(
   t: Target, catalog: CatalogData | null, ownFileIds: ReadonlySet<string>,
 ): Resolved {
   const missing: Resolved = { ok: false, reason: 'missing' };
-  if (t.source === 'own') return ownFileIds.has(t.fileId) ? { ok: true, pdfPage: t.pdfPage } : missing;
-  if (!catalog) return missing;
+  if (t.source === 'own') {
+    return ownFileIds.has(t.fileId) ? { ok: true, doc: t.fileId, pdfPage: t.pdfPage } : missing;
+  }
+  const doc = t.doc ?? LEGACY_DOC;
+  const info = catalog?.documents.find(d => d.id === doc);
+  if (!catalog || !info) return missing;
+  const found = (pdfPage: number | undefined): Resolved =>
+    pdfPage === undefined ? missing : { ok: true, doc, pdfPage };
   if (t.articleId) {
-    const a = catalog.articles.find(x => x.id === t.articleId);
-    return a ? { ok: true, pdfPage: a.pdfPage } : missing;
+    const article = catalog.articles.find(x => x.id === t.articleId);
+    return found(article?.locations.find(l => l.doc === doc)?.pdfPage);
   }
-  if (t.printed) {
-    const p = catalog.pages.find(x => x.printed === t.printed);
-    return p ? { ok: true, pdfPage: p.pdfPage } : missing;
-  }
-  return t.pdfPage >= 1 && t.pdfPage <= catalog.pages.length ? { ok: true, pdfPage: t.pdfPage } : missing;
+  if (t.printed) return found(info.pages.find(x => x.printed === t.printed)?.pdfPage);
+  return found(t.pdfPage >= 1 && t.pdfPage <= info.pages.length ? t.pdfPage : undefined);
 }
 
 /** Next `at` for a store: above every stored value, so order survives reloads and clock steps back. */

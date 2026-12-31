@@ -2,9 +2,9 @@ import 'fake-indexeddb/auto';
 import { describe, it, expect, vi, afterEach } from 'vite-plus/test';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { openDb } from '../../src/app/db';
-import { createUserStore, resolveTarget, type Target } from '../../src/app/userStore';
+import { createUserStore, resolveTarget, targetKey, LEGACY_DOC, type Target } from '../../src/app/userStore';
 import { indexOwnFile, loadOwnText } from '../../src/app/ownIndex';
-import type { CatalogData } from '../../src/parser/types';
+import type { CatalogData, DocInfo } from '../../src/parser/types';
 
 let n = 0;
 const fresh = async () => {
@@ -12,16 +12,21 @@ const fresh = async () => {
   return { db, store: createUserStore(db) };
 };
 
-const catalog = (over: Partial<CatalogData> = {}): CatalogData => ({
-  version: '2', publishedAt: '2026-01-01T00:00:00Z', pdfFile: 'c.pdf', layout: 'generic',
-  pages: [
-    { pdfPage: 1, printed: null, system: null, section: null, tiles: [] },
-    { pdfPage: 2, printed: '55', system: null, section: null, tiles: [] },
-    { pdfPage: 3, printed: null, system: null, section: null, tiles: [] },
+const page = (pdfPage: number, printed: string | null) =>
+  ({ pdfPage, printed, system: null, section: null, tiles: [] });
+const docInfo = (id: string, printed: (string | null)[]): DocInfo => ({
+  id, title: id, layout: id === '2021' ? 'obzor' : 'ivaper', pdfFile: '', pdfBytes: 0, pdfHash: id,
+  pages: printed.map((p, i) => page(i + 1, p)), links: {},
+});
+const loc = (doc: string, pdfPage: number) => ({ doc, name: 'x', pdfPage, alsoOn: [], system: null });
+const catalog = (): CatalogData => ({
+  version: '2', publishedAt: '2026-01-01T00:00:00Z',
+  documents: [docInfo('2021', [null, '2.09']), docInfo('2027', [null, '55', null])],
+  articles: [
+    { id: '1052', numbers: ['1052'], locations: [loc('2021', 2), loc('2027', 27)] },
+    { id: '2000', numbers: ['2000'], locations: [loc('2021', 1)] },
   ],
-  articles: [{ id: '1052', numbers: ['1052'], name: 'x', pdfPage: 27, alsoOn: [], system: null }],
   tree: [],
-  ...over,
 });
 
 async function textPdf(pagesText: string[]): Promise<File> {
@@ -39,30 +44,54 @@ async function noTextPdf(): Promise<File> {
 
 describe('resolveTarget', () => {
   const none = new Set<string>();
-  it('follows articleId to its current page', () => {
+  const missing = { ok: false, reason: 'missing' };
+  const ok = (doc: string, pdfPage: number) => ({ ok: true, doc, pdfPage });
+
+  it('legacy bookmark without doc opens 2027', () => {
+    expect(LEGACY_DOC).toBe('2027');
     const t: Target = { source: 'catalog', articleId: '1052', pdfPage: 10 };
-    expect(resolveTarget(t, catalog(), none)).toEqual({ ok: true, pdfPage: 27 });
+    expect(resolveTarget(t, catalog(), none)).toEqual(ok('2027', 27));
   });
-  it('marks bookmark missing when article is gone (no fallback to printed)', () => {
-    const t: Target = { source: 'catalog', articleId: '9999', printed: '55', pdfPage: 2 };
-    expect(resolveTarget(t, catalog(), none)).toEqual({ ok: false, reason: 'missing' });
+  it('follows articleId in its own document', () => {
+    const t: Target = { source: 'catalog', doc: '2021', articleId: '1052', pdfPage: 10 };
+    expect(resolveTarget(t, catalog(), none)).toEqual(ok('2021', 2));
   });
-  it('resolves printed number, missing otherwise', () => {
-    expect(resolveTarget({ source: 'catalog', printed: '55', pdfPage: 9 }, catalog(), none)).toEqual({ ok: true, pdfPage: 2 });
-    expect(resolveTarget({ source: 'catalog', printed: '77', pdfPage: 2 }, catalog(), none)).toEqual({ ok: false, reason: 'missing' });
+  it('marks bookmark missing when the article is gone from its document', () => {
+    expect(resolveTarget({ source: 'catalog', articleId: '9999', printed: '55', pdfPage: 2 }, catalog(), none)).toEqual(missing);
+    expect(resolveTarget({ source: 'catalog', articleId: '2000', pdfPage: 1 }, catalog(), none)).toEqual(missing);
   });
-  it('plain pdfPage must be within range', () => {
-    expect(resolveTarget({ source: 'catalog', pdfPage: 3 }, catalog(), none)).toEqual({ ok: true, pdfPage: 3 });
-    expect(resolveTarget({ source: 'catalog', pdfPage: 4 }, catalog(), none)).toEqual({ ok: false, reason: 'missing' });
-    expect(resolveTarget({ source: 'catalog', pdfPage: 0 }, catalog(), none)).toEqual({ ok: false, reason: 'missing' });
+  it('resolves printed number within the document, missing otherwise', () => {
+    expect(resolveTarget({ source: 'catalog', printed: '55', pdfPage: 9 }, catalog(), none)).toEqual(ok('2027', 2));
+    expect(resolveTarget({ source: 'catalog', doc: '2021', printed: '2.09', pdfPage: 9 }, catalog(), none)).toEqual(ok('2021', 2));
+    expect(resolveTarget({ source: 'catalog', doc: '2021', printed: '55', pdfPage: 2 }, catalog(), none)).toEqual(missing);
   });
-  it('null catalog -> missing for catalog targets', () => {
-    expect(resolveTarget({ source: 'catalog', pdfPage: 1 }, null, none)).toEqual({ ok: false, reason: 'missing' });
+  it('plain pdfPage must be within the document range', () => {
+    expect(resolveTarget({ source: 'catalog', pdfPage: 3 }, catalog(), none)).toEqual(ok('2027', 3));
+    expect(resolveTarget({ source: 'catalog', doc: '2021', pdfPage: 3 }, catalog(), none)).toEqual(missing);
+    expect(resolveTarget({ source: 'catalog', pdfPage: 0 }, catalog(), none)).toEqual(missing);
+  });
+  it('unknown document and null catalog -> missing', () => {
+    expect(resolveTarget({ source: 'catalog', doc: '1999', pdfPage: 1 }, catalog(), none)).toEqual(missing);
+    expect(resolveTarget({ source: 'catalog', pdfPage: 1 }, null, none)).toEqual(missing);
   });
   it('own targets depend on file existence', () => {
     const t: Target = { source: 'own', fileId: 'f1', pdfPage: 4 };
-    expect(resolveTarget(t, null, new Set(['f1']))).toEqual({ ok: true, pdfPage: 4 });
-    expect(resolveTarget(t, null, none)).toEqual({ ok: false, reason: 'missing' });
+    expect(resolveTarget(t, null, new Set(['f1']))).toEqual(ok('f1', 4));
+    expect(resolveTarget(t, null, none)).toEqual(missing);
+  });
+});
+
+describe('targetKey', () => {
+  it('targetKey of 2027 target equals legacy key', () => {
+    expect(targetKey({ source: 'catalog', doc: '2027', articleId: '1052', pdfPage: 1 })).toBe('catalog:a:1052');
+    expect(targetKey({ source: 'catalog', articleId: '1052', pdfPage: 1 })).toBe('catalog:a:1052');
+    expect(targetKey({ source: 'catalog', doc: '2027', printed: '55', pdfPage: 1 })).toBe('catalog:p:55');
+    expect(targetKey({ source: 'catalog', doc: '2027', pdfPage: 4 })).toBe('catalog:pg:4');
+  });
+  it('other documents get their own keys', () => {
+    expect(targetKey({ source: 'catalog', doc: '2021', articleId: '1052', pdfPage: 1 })).toBe('catalog:2021:a:1052');
+    expect(targetKey({ source: 'catalog', doc: '2021', printed: '2.09', pdfPage: 1 })).toBe('catalog:2021:p:2.09');
+    expect(targetKey({ source: 'catalog', doc: '2021', pdfPage: 4 })).toBe('catalog:2021:pg:4');
   });
 });
 

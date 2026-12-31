@@ -1,8 +1,9 @@
-import type { Article, CatalogData } from '../parser/types';
+import type { Article, ArticleLocation, CatalogData } from '../parser/types';
+import { pageLabel } from './labels';
 
 export interface OwnPageText { fileId: string; fileName: string; pdfPage: number; text: string }
 export type SearchHit =
-  | { kind: 'article'; article: Article; printed: string | null }
+  | { kind: 'article'; article: Article; loc: ArticleLocation; label: string }
   | { kind: 'own'; fileId: string; fileName: string; pdfPage: number; snippet: string };
 
 export function normalize(q: string): string {
@@ -22,8 +23,11 @@ function score(a: Article, q: string, words: string[]): number {
     if (nospace(n).startsWith(qn) || parts.some(p => p.startsWith(q))) best = 2;
   }
   if (best) return best;
-  const nameWords = normalize(a.name).split(' ');
-  return words.every(w => nameWords.some(nw => nw.startsWith(w))) ? 1 : 0;
+  const nameMatches = a.locations.some(loc => {
+    const nameWords = normalize(loc.name).split(' ');
+    return words.every(w => nameWords.some(nw => nw.startsWith(w)));
+  });
+  return nameMatches ? 1 : 0;
 }
 
 export function search(
@@ -35,13 +39,17 @@ export function search(
 
   const cat: SearchHit[] = [];
   if (catalog) {
-    const printedByPage = new Map(catalog.pages.map(p => [p.pdfPage, p.printed]));
+    const docs = new Map(catalog.documents.map(d => [d.id, d]));
     cat.push(...catalog.articles
       .map(article => ({ article, s: score(article, nq, words) }))
       .filter(x => x.s > 0)
       .sort((a, b) => b.s - a.s || a.article.id.localeCompare(b.article.id, 'ru', { numeric: true }))
-      .slice(0, limit)
-      .map(({ article }): SearchHit => ({ kind: 'article', article, printed: printedByPage.get(article.pdfPage) ?? null })));
+      // one row per document; `locations` are already in document order
+      .flatMap(({ article }) => article.locations.flatMap((loc): SearchHit[] => {
+        const doc = docs.get(loc.doc);
+        return doc ? [{ kind: 'article', article, loc, label: pageLabel(doc, loc.pdfPage) }] : [];
+      }))
+      .slice(0, limit));
   }
 
   const ownHits: SearchHit[] = [];
