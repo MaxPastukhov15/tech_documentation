@@ -58,6 +58,15 @@ describe('real obzor 2021', () => {
     expect(article('3005 EURO')!.numbers).toEqual(['3005']);
     expect(article('64030***')).toBeDefined();
   });
+
+  it('indexes roller-shutter kits with a letter suffix, which the contents do not list', () => {
+    for (const id of ['5020RU', '5021RU', '5023RU', '5023RS']) {
+      const a = article(id)!;
+      expect(a, id).toMatchObject({ system: 'all', numbers: [id] });
+      expect(a.pdfPage).toBeGreaterThanOrEqual(123);
+      expect(a.pdfPage).toBeLessThanOrEqual(126);
+    }
+  });
 });
 
 describe('obzor layout rules', () => {
