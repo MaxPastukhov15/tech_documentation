@@ -27,19 +27,26 @@ test('works offline after reload: shell, search, viewer with highlight', async (
   await expect(hl).toContainText('3486');
   await expect(page.locator('.viewer-slot.cur canvas')).toBeVisible();
 
-  // at most 3 canvases while paging forward
+  // at most 4 canvases while scrolling forward
   const label = page.locator('.viewer-nav span');
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     const before = await label.textContent();
-    await page.getByRole('button', { name: 'Вперёд' }).click();
+    await scrollPages(page, 1);
     await expect(label).not.toHaveText(before!);
     await expect.poll(() => page.locator('.viewer-slot.cur canvas').evaluate((c: HTMLCanvasElement) => c.width)).toBeGreaterThan(0);
   }
   // (pdf.js adds its own 300x150 text-measure canvas outside .pdf-page)
   await expect.poll(() => page.locator('.pdf-page canvas').count()).toBeGreaterThanOrEqual(1);
-  expect(await page.locator('.pdf-page canvas').count()).toBeLessThanOrEqual(3);
-  expect(await page.locator('.pdf-page').count()).toBeLessThanOrEqual(3);
+  expect(await page.locator('.pdf-page canvas').count()).toBeLessThanOrEqual(4);
+  expect(await page.locator('.pdf-page').count()).toBeLessThanOrEqual(4);
 });
+
+/** Moves the ribbon by whole pages, as a finger would. */
+async function scrollPages(page: import('@playwright/test').Page, n: number) {
+  await page.locator('.viewer-body').evaluate((body, n) => {
+    body.scrollTop += n * (body.querySelector('.viewer-slot.cur')!.getBoundingClientRect().height + 8);
+  }, n);
+}
 
 /** Loads the app, waits for the catalog and the service worker, then cuts the network. */
 async function goOffline(page: import('@playwright/test').Page, context: import('@playwright/test').BrowserContext) {
@@ -88,6 +95,32 @@ test('offline: open 2.09, tap 1702, return by button and by system back', async 
   await page.goBack();
   await expect(label).toHaveText('2.09', { timeout: 30_000 });
   await expect(back).toHaveCount(0);
+});
+
+test('scrolling down from 2.09 reaches 2.10 and updates the address', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
+  await openImpost70(page);
+  const list = page.url();
+  await page.locator('a.row.page', { hasText: '2.09' }).click();
+  const label = page.locator('.viewer-nav span');
+  await expect(label).toHaveText('2.09', { timeout: 30_000 });
+  await expect(page.locator('.viewer-slot.cur canvas')).toBeVisible({ timeout: 30_000 });
+  const opened = page.url();
+  const entries = await page.evaluate(() => history.length);
+
+  await page.locator('.viewer-body').hover();
+  const height = (await page.locator('.viewer-slot.cur').boundingBox())!.height;
+  await page.mouse.wheel(0, height + 8);
+  await expect(label).toHaveText('2.10');
+  await expect(page).not.toHaveURL(opened);
+  await expect(page).toHaveURL(/#\/view\/2021\/\d+$/);
+  const pdfPage = (url: string) => Number(url.split('/').pop());
+  expect(pdfPage(page.url())).toBe(pdfPage(opened) + 1);
+  expect(await page.evaluate(() => history.length)).toBe(entries);
+
+  await page.goBack();
+  await expect(page).toHaveURL(list);
 });
 
 test('long press in section opens preview', async ({ page }) => {

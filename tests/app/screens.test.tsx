@@ -430,9 +430,44 @@ describe('screens', () => {
       { source: 'catalog', doc: '2021', articleId: '3486', pdfPage: 11 }, '3486 Штапик обзорный',
     );
     p.onPageChange(12);
-    expect(userStore.pushRecent).toHaveBeenLastCalledWith(
+    await waitFor(() => expect(userStore.pushRecent).toHaveBeenLastCalledWith(
       { source: 'catalog', doc: '2021', printed: undefined, pdfPage: 12 }, 'с. 12',
-    );
+    ));
+  });
+
+  it('the address and recents follow the page the reader stopped at', async () => {
+    location.hash = '#/view/2021/11?via=link';
+    const { deps, userStore } = makeDeps();
+    await new Promise(r => setTimeout(r, 20)); // the hashchange of the opening would remount the viewer
+    render(<App deps={deps} />);
+    await waitFor(() => expect(viewer.props).not.toBeNull());
+    viewer.props!.onPageChange(11);
+    history.replaceState({ step: 3, fromLink: true }, '');
+    const replaced = vi.spyOn(history, 'replaceState');
+    const length = history.length;
+    // a fling: the pages passed on the way are neither written to the address nor remembered
+    viewer.props!.onPageChange(12);
+    viewer.props!.onPageChange(11);
+    viewer.props!.onPageChange(12);
+    await waitFor(() => expect(location.hash).toBe('#/view/2021/12?via=link'));
+    expect(replaced).toHaveBeenCalledTimes(1);
+    expect(userStore.pushRecent).toHaveBeenCalledTimes(2);
+    expect(history.length).toBe(length);
+    expect(history.state).toEqual({ step: 3, fromLink: true });
+    replaced.mockRestore();
+  });
+
+  it('a page change still pending is not written over the next screen', async () => {
+    location.hash = '#/view/2021/11';
+    const { deps } = makeDeps();
+    await new Promise(r => setTimeout(r, 20)); // the hashchange of the opening would remount the viewer
+    render(<App deps={deps} />);
+    await waitFor(() => expect(viewer.props).not.toBeNull());
+    viewer.props!.onPageChange(11);
+    viewer.props!.onPageChange(12);
+    location.hash = '#/bookmarks';
+    await new Promise(r => setTimeout(r, 650));
+    expect(location.hash).toBe('#/bookmarks');
   });
 
   const stored = () => JSON.parse(sessionStorage.getItem('returnStack') ?? '[]');

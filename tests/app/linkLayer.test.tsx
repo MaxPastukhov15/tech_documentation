@@ -32,15 +32,15 @@ describe('LinkLayer', () => {
     expect(onLink.mock.calls.map(c => c[0])).toEqual(links);
   });
 
-  it('viewer ignores taps that end a drag or a pinch', () => {
+  it('viewer ignores taps that end a drag or a pinch', async () => {
     const onLink = vi.fn();
-    const doc = { getPage: () => new Promise(() => {}) } as never;
+    const doc = { getPage: async () => ({ getViewport: () => ({ width: 595, height: 842 }) }) } as never;
     render(
       <Viewer doc={doc} pageCount={2} initialPage={1} labelOf={String} onPageChange={() => {}}
         onBookmark={() => {}} linksOf={() => links} onLink={onLink} footer={<p>подвал</p>} />,
     );
     expect(screen.getByText('подвал')).toBeTruthy();
-    const link = screen.getByRole('button', { name: 'Артикул 1702' });
+    const link = await screen.findByRole('button', { name: 'Артикул 1702' });
     const at = (pointerId: number, x: number, y: number) => ({ pointerId, clientX: x, clientY: y });
 
     fireEvent.pointerDown(link, at(1, 100, 100));

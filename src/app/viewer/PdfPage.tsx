@@ -10,13 +10,15 @@ export interface PdfPageProps {
   pdfPage: number; // 1-based
   scale: number; // device-pixel render scale (canvas pixels per PDF unit)
   highlight?: string[];
+  /** Given the first highlighted place instead of it being scrolled to here. */
+  onFound?: (el: Element) => void;
   links?: PageLink[];
   onLink?: (l: PageLink) => void;
   /** Off for a picture-only view: no selectable text, no highlight. */
   textLayer?: boolean;
 }
 
-export function PdfPage({ doc, pdfPage, scale, highlight, links, onLink, textLayer: withText = true }: PdfPageProps) {
+export function PdfPage({ doc, pdfPage, scale, highlight, onFound, links, onLink, textLayer: withText = true }: PdfPageProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const textBox = useRef<HTMLDivElement>(null);
@@ -78,6 +80,7 @@ export function PdfPage({ doc, pdfPage, scale, highlight, links, onLink, textLay
           if (!first) first = s;
         }
       });
+      if (first && onFound) { onFound(first); return; }
       // once: a re-opened document or a new scale must not throw the reader back
       const target = `${pdfPage}|${hlKey}`;
       if (first && scrolled.current !== target) {

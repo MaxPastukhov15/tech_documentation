@@ -6,7 +6,7 @@ import type { PdfCache } from '../pdfCache';
 import { watchVisibility } from '../visibility';
 import { Viewer } from '../viewer/Viewer';
 import type { Target, UserStore } from '../userStore';
-import { nextState, replaceEntry, viewHref, type Via } from '../router';
+import { nextState, replaceEntry, viewHref, viewOwnHref, type Via } from '../router';
 import { createReturnStack } from '../viewer/returnStack';
 import { pageLabel } from '../labels';
 import { holdThumbs, ThumbContext } from '../thumbs/Thumb';
@@ -62,6 +62,49 @@ function useToast() {
   return { toast: msg ? <div class="toast" role="status">{msg}</div> : null, show };
 }
 
+const SETTLE_MS = 500;
+
+/**
+ * The page on screen. The address and «Недавние» follow it once the scrolling stops: a fling passes
+ * dozens of pages, and Safari refuses more than 100 history writes in 30 s.
+ */
+function useFollowedPage(opened: number, href: (p: number) => string, remember: (p: number) => void) {
+  const cur = useRef(opened);
+  const timer = useRef<number | undefined>(undefined);
+  const first = useRef(true);
+  const url = useRef(location.hash); // the address of this entry, as last seen
+  const pending = useRef<(() => void) | undefined>(undefined);
+  const save = useRef({ href, remember });
+  save.current = { href, remember };
+  const forget = () => { clearTimeout(timer.current); pending.current = undefined; };
+  useEffect(() => () => {
+    // the next screen already has the address: only «Недавние» may still be written
+    url.current = '';
+    const run = pending.current;
+    forget();
+    run?.();
+  }, []);
+  const show = (p: number) => {
+    const moved = p !== cur.current;
+    cur.current = p;
+    if (first.current) { first.current = false; save.current.remember(p); return; }
+    if (!moved && !pending.current) return;
+    forget();
+    pending.current = () => {
+      save.current.remember(p);
+      if (location.hash !== url.current) return;
+      history.replaceState(history.state, '', save.current.href(p));
+      url.current = location.hash;
+    };
+    timer.current = window.setTimeout(() => {
+      const run = pending.current;
+      forget();
+      run?.();
+    }, SETTLE_MS);
+  };
+  return { cur, show, forget };
+}
+
 const homesCache = new WeakMap<CatalogData, ArticleHomes>();
 
 function homesOf(catalog: CatalogData): ArticleHomes {
@@ -80,14 +123,22 @@ export function CatalogView({ catalog, pdfs, pdfCache, doc, pdfPage, hl, via, us
   const docInfo = catalog.documents.find(d => d.id === doc);
   const blob = pdfs[doc] ?? null;
   const { doc: pdf, error } = usePdf(async () => blob, pdfCache.get, [blob]);
-  const cur = useRef(pdfPage); // the page on screen
-  const [page, setPage] = useState(pdfPage); // same, for rendering the header
+  const [page, setPage] = useState(pdfPage); // the page on screen, for rendering the header
   const { toast, show } = useToast();
   const [stack] = useState(() => createReturnStack(sessionStorage));
   const [back] = useState(() => {
     stack.onEnter({ doc, pdfPage }, via);
     return stack.peek();
   });
+  const { cur, show: showPage, forget } = useFollowedPage(
+    pdfPage,
+    // the highlight belongs to the page the viewer was opened at; `via` tells a reload to keep the chain
+    p => viewHref(doc, p, { hl: p === pdfPage ? hl : undefined, via }),
+    p => {
+      const d = describe(p);
+      user.pushRecent(d.target, d.title).catch(() => {});
+    },
+  );
   if (!docInfo) return <p class="error screen">Документ не найден</p>;
 
   const article = hl ? catalog.articles.find(a => a.id === hl) : undefined;
@@ -116,6 +167,7 @@ export function CatalogView({ catalog, pdfs, pdfCache, doc, pdfPage, hl, via, us
     if (!target) return;
     // "Back" must return to the page on screen, not the one the viewer was opened at.
     // replaceState (unlike location.replace) fires no hashchange of its own.
+    forget();
     history.replaceState(history.state, '', viewHref(doc, cur.current));
     stack.push({ doc, pdfPage: cur.current });
     const state = nextState(history.state, { fromLink: true }); // marks an entry that has its source right behind it
@@ -156,10 +208,8 @@ export function CatalogView({ catalog, pdfs, pdfCache, doc, pdfPage, hl, via, us
           </button>
         ) : undefined}
         onPageChange={p => {
-          cur.current = p;
+          showPage(p);
           setPage(p);
-          const d = describe(p);
-          user.pushRecent(d.target, d.title).catch(() => {});
         }}
         onBookmark={() => {
           const d = describe(cur.current);
@@ -178,7 +228,14 @@ export function OwnView({ fileId, pdfPage, user }: OwnViewProps) {
   const { doc, error } = usePdf(() => user.getOwnFile(fileId), loadPdf, [fileId], true);
   const [name, setName] = useState('');
   const { toast, show } = useToast();
-  const cur = useRef(pdfPage);
+  const { cur, show: showPage } = useFollowedPage(
+    pdfPage,
+    p => viewOwnHref(fileId, p),
+    p => {
+      const d = describe(p);
+      user.pushRecent(d.target, d.title).catch(() => {});
+    },
+  );
 
   useEffect(() => {
     user.listOwnFiles().then(fs => setName(fs.find(f => f.id === fileId)?.name ?? '')).catch(() => {});
@@ -199,11 +256,7 @@ export function OwnView({ fileId, pdfPage, user }: OwnViewProps) {
         initialPage={pdfPage}
         header={name || undefined}
         labelOf={p => `стр. ${p}`}
-        onPageChange={p => {
-          cur.current = p;
-          const d = describe(p);
-          user.pushRecent(d.target, d.title).catch(() => {});
-        }}
+        onPageChange={showPage}
         onBookmark={() => {
           const d = describe(cur.current);
           user.addBookmark(d.target, d.title).then(() => show('Добавлено в закладки'), () => {});

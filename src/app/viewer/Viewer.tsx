@@ -1,9 +1,10 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { PageLink } from '../../parser/types';
 import type { PDFDocumentProxy } from '../pdf';
 import { PdfPage } from './PdfPage';
 import { fitScale } from './canvasSize';
+import { currentPage, offsets, pageAt, visiblePages } from './ribbon';
 import './viewer.css';
 
 export interface ViewerProps {
@@ -15,6 +16,7 @@ export interface ViewerProps {
   /** Short mark of the document, shown next to the path. */
   tag?: string;
   labelOf: (pdfPage: number) => string;
+  /** The page in the middle of the screen changed. */
   onPageChange: (pdfPage: number) => void;
   onBookmark: () => void;
   linksOf?: (pdfPage: number) => PageLink[];
@@ -24,55 +26,157 @@ export interface ViewerProps {
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 4;
-const SWIPE_PX = 60;
 const TAP_SLOP_PX = 10; // a finger that moved further was dragging, not tapping
+const GAP = 8; // between pages, css px
+const MAX_PAGES = 4; // canvases alive at once
+const MAX_PAGES_ZOOMED = 3; // a zoomed canvas takes up to 64 MB
+// a fling faster than this (css px per ms) is not worth drawing: the pages are gone before they appear
+const FLING = 2.5;
+const FLING_PAUSE_MS = 120;
+
+const sameList = (a: number[], b: number[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 export function Viewer(props: ViewerProps) {
   const { doc, pageCount, header, tag, labelOf, highlight } = props;
-  const [page, setPage] = useState(Math.min(Math.max(1, props.initialPage), pageCount));
+  const [initial] = useState(() => Math.min(Math.max(1, props.initialPage), pageCount));
+  const [current, setCurrent] = useState(initial);
+  const [pages, setPages] = useState([initial]); // those that are drawn
   const [zoom, setZoom] = useState(1);
-  const [pageSize, setPageSize] = useState<[number, number]>([595, 842]);
-  const [cssW, setCssW] = useState(360);
+  const [view, setView] = useState({ w: 360, h: 640 });
+  const [sizes, setSizes] = useState(() => new Map<number, [number, number]>());
+  const guess = useRef<[number, number]>([595, 842]); // for pages not yet measured: the first one measured
   const body = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const zoomRef = useRef(1);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef({ startX: 0, startY: 0, startDist: 0, pinching: false, ratio: 1, moved: false });
+  const gesture = useRef({ startX: 0, startY: 0, startDist: 0, midX: 0, midY: 0, pinching: false, ratio: 1, moved: false });
+  // the point of the ribbon to keep in place when page sizes, zoom or the screen change:
+  // `frac` of the height of `page` at `y` px from the top of the screen, `fx` of the width at `x` px
+  const anchor = useRef({ page: initial, frac: 0, y: 0, fx: 0.5, x: 180 });
+  const ownTop = useRef(-1); // the scrollTop set here, so that its event is not taken for the reader's
+  const highlighted = useRef(false);
+  const moved = useRef({ top: 0, at: 0 }); // the last scroll of the reader, to tell its speed
+  const later = useRef<number | undefined>(undefined);
+  const ready = sizes.size > 0;
+
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  const layout = useMemo(() => {
+    const scales: number[] = [];
+    const widths: number[] = [];
+    const heights: number[] = [];
+    let width = view.w;
+    for (let p = 1; p <= pageCount; p++) {
+      const [w, h] = sizes.get(p) ?? guess.current;
+      const scale = fitScale(w, h, view.w, dpr, zoom);
+      scales.push(scale);
+      widths.push((w * scale) / dpr);
+      heights.push((h * scale) / dpr);
+      width = Math.max(width, widths[p - 1]);
+    }
+    return { scales, widths, heights, width, tops: offsets(heights, GAP) };
+  }, [sizes, view.w, zoom, pageCount, dpr]);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+
+  const viewHeight = () => body.current?.clientHeight || view.h;
+  const draw = (scrollTop: number) => {
+    const { tops, heights } = layoutRef.current;
+    clearTimeout(later.current);
+    later.current = undefined;
+    const max = zoomRef.current > 1 ? MAX_PAGES_ZOOMED : MAX_PAGES;
+    const next = visiblePages(tops, heights, scrollTop, viewHeight(), max);
+    setPages(old => (sameList(old, next) ? old : next));
+  };
+
+  const onScroll = () => {
+    const el = body.current;
+    if (!el || !ready) return;
+    const { tops, heights, width } = layoutRef.current;
+    const a = anchor.current;
+    a.x = el.clientWidth / 2;
+    a.fx = (el.scrollLeft + a.x) / width;
+    const y = el.scrollTop;
+    if (Math.abs(y - ownTop.current) < 1) return;
+    ownTop.current = -1;
+    highlighted.current = true; // the reader has moved on
+    a.page = pageAt(tops, y);
+    a.frac = (y - tops[a.page - 1]) / heights[a.page - 1];
+    a.y = 0;
+    setCurrent(currentPage(tops, heights, y, viewHeight()));
+    const now = performance.now();
+    const fling = Math.abs(y - moved.current.top) > FLING * (now - moved.current.at);
+    moved.current = { top: y, at: now };
+    clearTimeout(later.current);
+    later.current = undefined;
+    if (fling) later.current = window.setTimeout(() => draw(el.scrollTop), FLING_PAUSE_MS);
+    else draw(y);
+  };
+  useEffect(() => () => clearTimeout(later.current), []);
+
+  // before the paint: the page on screen must not be seen jumping
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el || !ready) return;
+    const { tops, heights, width } = layout;
+    const a = anchor.current;
+    const before = el.scrollTop;
+    el.scrollTop = Math.max(0, tops[a.page - 1] + a.frac * heights[a.page - 1] - a.y);
+    el.scrollLeft = Math.max(0, a.fx * width - a.x);
+    ownTop.current = el.scrollTop;
+    // a jump made here is not a fling
+    if (Math.abs(el.scrollTop - before) >= 1) moved.current = { top: el.scrollTop, at: 0 };
+    // after a pinch another page may be in the middle
+    if (a.y !== 0) setCurrent(currentPage(tops, heights, el.scrollTop, viewHeight()));
+    if (later.current === undefined) draw(el.scrollTop); // a fling draws when it pauses
+  }, [layout, view.h]);
 
   useEffect(() => {
     const el = body.current;
     if (!el) return;
-    setCssW(el.clientWidth || 360);
-    const onResize = () => setCssW(el.clientWidth || 360);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    const measure = () => {
+      const w = el.clientWidth || 360;
+      const h = el.clientHeight || 640;
+      setView(v => (v.w === w && v.h === h ? v : { w, h }));
+    };
+    measure();
+    // the width also changes when a scrollbar appears, the height when the return button does
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(el);
+    window.addEventListener('resize', measure);
+    // two fingers zoom the ribbon: the browser must not scroll it with them
+    const onTouchMove = (e: TouchEvent) => { if (e.touches.length > 1) e.preventDefault(); };
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+      el.removeEventListener('touchmove', onTouchMove);
+    };
   }, []);
 
+  // sizes of the pages about to be drawn; a re-opened document gives the same ones
   useEffect(() => {
-    let alive = true;
-    doc.getPage(page).then((p) => {
-      if (!alive) return;
-      const v = p.getViewport({ scale: 1 });
-      setPageSize([v.width, v.height]);
-    }).catch(() => {});
-    return () => { alive = false; };
-  }, [doc, page]);
+    for (const p of pages) {
+      if (sizes.has(p)) continue;
+      // not dropped when the reader moves on: the page has this size whenever it is reached again
+      doc.getPage(p).then(page => {
+        const v = page.getViewport({ scale: 1 });
+        setSizes(old => {
+          if (old.has(p)) return old;
+          if (old.size === 0) guess.current = [v.width, v.height];
+          return new Map(old).set(p, [v.width, v.height]);
+        });
+      }).catch(() => {});
+    }
+  }, [doc, pages]);
 
-  // by page only: a re-opened document must not throw the reader back to the top
-  useEffect(() => {
-    props.onPageChange(page);
-    if (body.current) { body.current.scrollTop = 0; body.current.scrollLeft = 0; }
-  }, [page]);
+  useEffect(() => { props.onPageChange(current); }, [current]);
 
-  const go = (p: number) => {
-    if (p < 1 || p > pageCount) return;
-    zoomRef.current = 1;
-    setZoom(1);
-    setPage(p);
+  const onFound = (el: Element) => {
+    if (highlighted.current) return;
+    highlighted.current = true;
+    el.scrollIntoView({ block: 'center', inline: 'center' });
+    onScroll();
   };
-
-  const dpr = Math.max(1, window.devicePixelRatio || 1);
-  const scale = fitScale(pageSize[0], pageSize[1], cssW, dpr, zoom);
 
   const dist = () => {
     const [a, b] = [...pointers.current.values()];
@@ -85,68 +189,64 @@ export function Viewer(props: ViewerProps) {
       g.startX = e.clientX; g.startY = e.clientY; g.pinching = false; g.ratio = 1; g.moved = false;
     } else if (pointers.current.size === 2) {
       g.pinching = true; g.startDist = dist(); g.moved = true;
+      const [a, b] = [...pointers.current.values()];
+      const box = body.current!.getBoundingClientRect();
+      g.midX = (a.x + b.x) / 2 - box.left;
+      g.midY = (a.y + b.y) / 2 - box.top;
+      if (inner.current) {
+        inner.current.style.transformOrigin = `${body.current!.scrollLeft + g.midX}px ${body.current!.scrollTop + g.midY}px`;
+      }
     }
   };
   const onMove = (e: PointerEvent) => {
-    const prev = pointers.current.get(e.pointerId);
-    if (!prev) return;
+    if (!pointers.current.has(e.pointerId)) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gesture.current;
     if (Math.hypot(e.clientX - g.startX, e.clientY - g.startY) > TAP_SLOP_PX) g.moved = true;
-    if (!g.pinching && pointers.current.size === 1 && body.current) {
-      // touch-action: none disables native scrolling, so scroll manually:
-      // zoomed = free pan; zoom 1 = vertical only (horizontal is the page swipe, handled in onUp)
-      if (zoomRef.current > 1) body.current.scrollLeft -= e.clientX - prev.x;
-      body.current.scrollTop -= e.clientY - prev.y;
-    }
     if (g.pinching && pointers.current.size >= 2 && g.startDist > 0) {
       const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoomRef.current * (dist() / g.startDist)));
-      // live preview via CSS transform; real re-render happens when the gesture ends
-      if (inner.current) {
-        inner.current.style.transformOrigin = '0 0';
-        inner.current.style.transform = `scale(${z / zoomRef.current})`;
-      }
       g.ratio = z / zoomRef.current;
+      // live preview via CSS transform; real re-render happens when the gesture ends
+      if (inner.current) inner.current.style.transform = `scale(${g.ratio})`;
     }
   };
+  const endPinch = () => {
+    const g = gesture.current;
+    if (inner.current) inner.current.style.transform = '';
+    g.pinching = false; g.startDist = 0; g.ratio = 1;
+  };
   const onCancel = (e: PointerEvent) => {
-    // browser aborted the gesture: drop it, no page change / zoom commit
+    // the browser took the gesture over (native scrolling): no zoom commit
     pointers.current.delete(e.pointerId);
-    if (pointers.current.size < 2 && gesture.current.pinching) {
-      if (inner.current) inner.current.style.transform = '';
-      gesture.current.pinching = false; gesture.current.startDist = 0; gesture.current.ratio = 1;
-    }
+    if (pointers.current.size < 2 && gesture.current.pinching) endPinch();
   };
   const onUp = (e: PointerEvent) => {
     const g = gesture.current;
-    const wasPinch = g.pinching;
-    const p = pointers.current.get(e.pointerId);
     pointers.current.delete(e.pointerId);
-    if (wasPinch) {
-      if (pointers.current.size < 2 && g.startDist > 0) {
-        const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoomRef.current * g.ratio));
-        if (inner.current) inner.current.style.transform = '';
-        zoomRef.current = z;
-        setZoom(z);
-        g.pinching = false; g.startDist = 0;
-        pointers.current.clear();
-      }
-      return;
-    }
-    if (p && zoomRef.current === 1) {
-      const dx = e.clientX - g.startX;
-      const dy = e.clientY - g.startY;
-      if (Math.abs(dx) > SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? page + 1 : page - 1);
-    }
+    if (!g.pinching || pointers.current.size >= 2) return;
+    const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoomRef.current * g.ratio));
+    const el = body.current;
+    endPinch();
+    pointers.current.clear();
+    if (!el || !ready || z === zoomRef.current) return;
+    const { tops, heights, width } = layoutRef.current;
+    const y = el.scrollTop + g.midY;
+    const page = pageAt(tops, y);
+    anchor.current = {
+      page, frac: (y - tops[page - 1]) / heights[page - 1], y: g.midY,
+      fx: (el.scrollLeft + g.midX) / width, x: g.midX,
+    };
+    highlighted.current = true;
+    zoomRef.current = z;
+    setZoom(z);
   };
   // the click that follows a drag or a pinch is not a tap
   const follow = (l: PageLink) => {
     if (!gesture.current.moved) props.onLink?.(l);
   };
-  const label = labelOf(page);
+  const label = labelOf(current);
   const path = header ? `${header} › ${label}` : label;
-  const slots: number[] = [];
-  for (let p = page - 1; p <= page + 1; p++) if (p >= 1 && p <= pageCount) slots.push(p);
+  const drawn = new Set(ready ? pages : []);
 
   return (
     <div class="viewer">
@@ -156,27 +256,36 @@ export function Viewer(props: ViewerProps) {
         <button aria-label="В закладки" onClick={props.onBookmark}>★</button>
       </div>
       <div
-        class="viewer-body"
+        class={zoom > 1 ? 'viewer-body zoomed' : 'viewer-body'}
         ref={body}
+        onScroll={onScroll}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onCancel}
       >
-        <div ref={inner}>
-          {slots.map((p) => (
-            <div key={p} class={p === page ? 'viewer-slot cur' : 'viewer-slot'}>
-              <PdfPage doc={doc} pdfPage={p} scale={scale} highlight={p === props.initialPage ? highlight : undefined}
-                links={props.linksOf?.(p)} onLink={follow} />
-            </div>
-          ))}
+        <div ref={inner} style={{ width: `${layout.width}px` }}>
+          {ready && layout.heights.map((h, i) => {
+            const p = i + 1;
+            return (
+              <div
+                key={p}
+                class={p === current ? 'viewer-slot cur' : 'viewer-slot'}
+                style={{ width: `${layout.widths[i]}px`, height: `${h}px` }}
+              >
+                {drawn.has(p) && sizes.has(p) && (
+                  <PdfPage doc={doc} pdfPage={p} scale={layout.scales[i]}
+                    highlight={p === initial ? highlight : undefined} onFound={onFound}
+                    links={props.linksOf?.(p)} onLink={follow} />
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
       {props.footer}
       <div class="viewer-nav">
-        <button aria-label="Назад" disabled={page <= 1} onClick={() => go(page - 1)}>‹</button>
         <span>{label}</span>
-        <button aria-label="Вперёд" disabled={page >= pageCount} onClick={() => go(page + 1)}>›</button>
       </div>
     </div>
   );
