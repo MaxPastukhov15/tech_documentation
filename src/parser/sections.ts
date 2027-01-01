@@ -98,8 +98,9 @@ export function buildTree(pages: PageInfo[]): TreeNode[] {
       }
       nodes = node.children;
     }
-    // A page with several sections ("Штульп, Штапик") belongs to each of them.
-    for (const section of p.section.split(', ')) {
+    // A page with several sections ("Штульп, Штапик") goes under each of its tiles, not under the printed words.
+    const several = p.tiles.length > 1 || p.section.includes(', ');
+    for (const section of several ? p.tiles.map(id => TILES.find(t => t.id === id)!.label) : [p.section]) {
       if (!nodes.some(n => n.label === section)) nodes.push({ label: section, pdfPage: p.pdfPage, children: [] });
     }
   }

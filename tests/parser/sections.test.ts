@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vite-plus/test';
 import { extractPages } from '../../src/parser/extract';
 import { detectPrintedNumbers } from '../../src/parser/pageNumbers';
 import { assignSections, buildTree, TILES } from '../../src/parser/sections';
-import type { PageInfo } from '../../src/parser/types';
+import type { PageInfo, TileId } from '../../src/parser/types';
 
 describe('assignSections', () => {
   let infos: PageInfo[];
@@ -41,9 +41,14 @@ describe('assignSections', () => {
     expect(tree[0].label).toBe('IVAPER 62');
     expect(tree[0].children.find(c => c.label === 'Рамы')?.pdfPage).toBe(10);
   });
-  it('tree gives each section of a combined label its own node', () => {
-    const p = (pdfPage: number, section: string): PageInfo => ({ pdfPage, printed: null, system: '70', section, tiles: [] });
-    const tree = buildTree([p(1, 'Штульп, Штапик'), p(2, 'Штапик')]);
-    expect(tree[0].children.map(c => [c.label, c.pdfPage])).toEqual([['Штульп', 1], ['Штапик', 1]]);
+  it('tree uses tile labels for multi-section pages', () => {
+    const p = (pdfPage: number, section: string, ...tiles: TileId[]): PageInfo => ({ pdfPage, printed: null, system: '70', section, tiles });
+    const tree = buildTree([
+      p(1, 'Импост', 'impost'),
+      p(2, 'Штульп, Штапик', 'impost', 'shtapik'),
+      p(3, 'Штапик', 'shtapik'),
+      p(4, 'Импост, Штульп', 'impost'),
+    ]);
+    expect(tree[0].children.map(c => [c.label, c.pdfPage])).toEqual([['Импост', 1], ['Штапик', 2]]);
   });
 });
