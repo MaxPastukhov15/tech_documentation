@@ -444,12 +444,17 @@ describe('screens', () => {
     await waitFor(() => expect(screen.queryByText('Оглавление')).toBeNull());
   });
 
-  it('settings lists both documents', async () => {
+  it('settings show the state of the catalog as a table', async () => {
     location.hash = '#/settings';
     const { deps } = makeDeps();
     render(<App deps={deps} />);
-    expect(await screen.findByText('Обзор 2021 — опубликован 02.01.2026, 5,0 МБ')).toBeTruthy();
-    expect(screen.getByText('Каталог 2027 — опубликован 02.01.2026, 1,5 МБ')).toBeTruthy();
+    await screen.findByRole('table');
+    const rows = [...document.querySelectorAll('table.status tr')].map(r => [r.querySelector('th')!.textContent, r.querySelector('td')!.textContent]);
+    expect(rows).toEqual([
+      ['Каталог', 'от 02.01.2026'], ['Размер', '6,5 МБ'],
+      ['Последняя проверка', 'ещё не было'], ['Приложение', 'актуально'],
+    ]);
+    expect(document.body.textContent).not.toMatch(/Версия каталога|2021|2027/);
   });
 
   it('shows the download size on first load', async () => {
@@ -910,10 +915,10 @@ describe('screens', () => {
     const progress = { done: 1, total: 4 };
     const { draw } = fakeThumbs(progress);
     render(<App deps={withThumbs().deps} />);
-    expect(await screen.findByText('Превью: готово 1 из 4')).toBeTruthy();
+    expect((await screen.findByText('Превью')).nextElementSibling!.textContent).toBe('готово 1 из 4');
     progress.done = 2;
     await draw('2021', 11);
-    expect(screen.getByText('Превью: готово 2 из 4')).toBeTruthy();
+    expect(screen.getByText('Превью').nextElementSibling!.textContent).toBe('готово 2 из 4');
   });
 
   it('viewer pauses thumbnail queue', async () => {
@@ -1089,12 +1094,13 @@ describe('app update', () => {
     location.hash = '#/settings';
     const fake = fakeAppUpdate({ updated: true });
     open({}, fake);
-    expect(await screen.findByText('Приложение обновлено')).toBeTruthy();
+    const app = () => screen.getByText('Приложение').nextElementSibling!.textContent;
+    await waitFor(() => expect(app()).toBe('обновлено'));
     expect(fake.appUpdate.consumeUpdatedFlag).toHaveBeenCalledTimes(1);
     cleanup();
     open({}, fakeAppUpdate());
     await screen.findByRole('button', { name: 'Проверить обновления' });
-    expect(screen.queryByText('Приложение обновлено')).toBeNull();
+    expect(app()).toBe('актуально');
   });
 
   it('no appUpdate dep keeps app working', async () => {

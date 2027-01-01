@@ -226,3 +226,9 @@ a.row.page { -webkit-touch-callout: none; -webkit-user-select: none; user-select
 }
 
 .main > .viewer { height: 100%; }
+
+/* Settings: what and its state, one row each */
+.status { width: 100%; border-collapse: collapse; margin: 8px 0 16px; }
+.status th, .status td { padding: 12px 4px; border-bottom: 1px solid var(--md-outline-variant); vertical-align: top; }
+.status th { text-align: left; font-weight: normal; color: var(--md-on-surface-variant); }
+.status td { text-align: right; }
