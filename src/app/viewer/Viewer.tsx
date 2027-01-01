@@ -12,7 +12,8 @@ export interface ViewerProps {
   pageCount: number;
   initialPage: number;
   highlight?: string[];
-  header?: string;
+  /** The path above the page label, such as «IVAPER 62 › Импост». */
+  header?: ComponentChildren;
   /** Short mark of the document, shown next to the path. */
   tag?: string;
   labelOf: (pdfPage: number) => string;
@@ -284,13 +285,12 @@ export function Viewer(props: ViewerProps) {
     if (!gesture.current.moved) props.onLink?.(l, pdfPage);
   };
   const label = labelOf(current);
-  const path = header ? `${header} › ${label}` : label;
   const drawn = new Set(!ready ? [] : alone ? pages.filter(p => p === initial) : pages);
 
   return (
     <div class="viewer">
       <div class="viewer-bar">
-        <span class="path">{path}</span>
+        <span class="path">{header}{header ? ' › ' : ''}{label}</span>
         {tag && <b class="badge">{tag}</b>}
         <button aria-label="В закладки" onClick={props.onBookmark}>★</button>
       </div>
