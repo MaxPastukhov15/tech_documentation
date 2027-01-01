@@ -64,6 +64,36 @@ export function viewHref(doc: string, pdfPage: number, opts: { hl?: string; via?
 export const viewOwnHref = (fileId: string, pdfPage: number) =>
   `#/view/own/${encodeURIComponent(fileId)}/${pdfPage}`;
 
+/** Steps from the home screen to a history entry; undefined when the tab was not opened at home. */
+export function stepOf(state: unknown): number | undefined {
+  const step = (state as { step?: unknown } | null | undefined)?.step;
+  return typeof step === 'number' ? step : undefined;
+}
+
+export function withStep(state: unknown, step: number): object {
+  return { ...(state as object | null), step };
+}
+
+/** State for an entry about to be put on top of one with the `current` state. */
+export function nextState(current: unknown, fields: object): object {
+  const step = stepOf(current);
+  return step === undefined ? fields : withStep(fields, step + 1);
+}
+
+/** Like `location.replace`, which alone would lose the number of the entry. */
+export function replaceEntry(href: string): void {
+  const step = stepOf(history.state);
+  location.replace(href);
+  if (step !== undefined) history.replaceState(withStep(null, step), '');
+}
+
+/** Back to the home entry, so that the system "Back" from there does not return into the catalog. */
+export function goHome(h: Pick<History, 'state' | 'go'>, loc: Pick<Location, 'replace'>): void {
+  const step = stepOf(h.state);
+  if (step === undefined) loc.replace('#/');
+  else if (step > 0) h.go(-step);
+}
+
 export function fmtDateTime(iso: string): string {
   const d = new Date(iso);
   const p = (n: number) => String(n).padStart(2, '0');

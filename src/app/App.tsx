@@ -10,7 +10,7 @@ import { createPdfCache } from './pdfCache';
 import { watchVisibility } from './visibility';
 import { holdThumbs, ThumbContext } from './thumbs/Thumb';
 import type { OwnPageText } from './search';
-import { parseHash, type Route } from './router';
+import { goHome, parseHash, stepOf, withStep, type Route } from './router';
 import { Home } from './screens/Home';
 import { Section } from './screens/Section';
 import { Bookmarks } from './screens/Bookmarks';
@@ -144,8 +144,22 @@ export function App({ deps }: { deps: AppDeps }) {
     return resultText(r, await app);
   };
 
+  // the number of the entry on screen, see stepOf
+  const step = useRef<number | undefined>(undefined);
+  const numberEntry = () => {
+    let n = stepOf(history.state);
+    if (n === undefined) {
+      // a new entry; one already numbered was reached by going back or forward, or by reloading
+      if (parseHash(location.hash).name === 'home') n = 0;
+      else if (step.current !== undefined) n = step.current + 1;
+      if (n !== undefined) history.replaceState(withStep(history.state, n), '');
+    }
+    step.current = n;
+  };
+
   useEffect(() => {
-    const onHash = () => { setRoute(parseHash(location.hash)); setNav(n => n + 1); };
+    numberEntry();
+    const onHash = () => { numberEntry(); setRoute(parseHash(location.hash)); setNav(n => n + 1); };
     const onOnline = () => { check().catch(() => {}); };
     window.addEventListener('hashchange', onHash);
     window.addEventListener('online', onOnline);
@@ -217,7 +231,14 @@ export function App({ deps }: { deps: AppDeps }) {
       <header class="top">
         {route.name === 'home'
           ? <span class="title">Каталог IVAPER</span>
-          : <a class="back" href="#/" aria-label="На главный экран">‹ Главная</a>}
+          : (
+            <a
+              class="back" href="#/" aria-label="На главный экран"
+              onClick={e => { e.preventDefault(); goHome(history, location); }}
+            >
+              ‹ Главная
+            </a>
+          )}
         <a class="gear" href="#/settings" aria-label="Настройки">⚙</a>
       </header>
       {/* a reload during the first download would start it over */}

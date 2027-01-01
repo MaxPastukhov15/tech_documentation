@@ -361,6 +361,23 @@ describe('screens', () => {
     expect(screen.queryByText('Оглавление 2027')).toBeNull();
   });
 
+  it('home shows tables of contents under search', async () => {
+    const both = {
+      ...catalog,
+      documents: catalog.documents.map(d => (d.id === '2027' ? { ...d, tocPdfPage: 2 } : d)),
+    };
+    const { deps } = makeDeps({ current: { catalog: both, pdfs: {} } });
+    render(<App deps={deps} />);
+    await screen.findByText('Оглавление 2021');
+    const order = [...document.querySelectorAll('.search, a.row, a.tile')]
+      .map(el => (el.classList.contains('search') ? 'search' : el.textContent));
+    expect(order.slice(0, 3)).toEqual(['search', 'Оглавление 2021', 'Оглавление 2027']);
+    expect(document.querySelector('a.tile')).not.toBeNull();
+    fireEvent.input(screen.getByPlaceholderText('Артикул или название…'), { target: { value: '3486' } });
+    await waitFor(() => expect(screen.queryByText('Оглавление 2021')).toBeNull());
+    expect(screen.queryByText('Оглавление 2027')).toBeNull();
+  });
+
   it('settings lists both documents', async () => {
     location.hash = '#/settings';
     const { deps } = makeDeps();
@@ -604,6 +621,45 @@ describe('screens', () => {
     }
     expect(pdf.load).toHaveBeenCalledTimes(1); // closing a preview keeps the pdf open
     expect(pdf.destroy).not.toHaveBeenCalled();
+  });
+
+  it('numbers history entries from home and «‹ Главная» walks back over them', async () => {
+    fakeThumbs();
+    const go = vi.spyOn(history, 'go').mockImplementation(() => {});
+    render(<App deps={withThumbs().deps} />);
+    await waitFor(() => expect(history.state).toEqual({ step: 0 }));
+    location.hash = '#/tile/shtapik/70';
+    await waitFor(() => expect(history.state).toEqual({ step: 1 }));
+    const row = await rowAt('#/view/2021/11');
+    await rest(); // jsdom reports the navigation later: its popstate would close the preview
+
+    await hold(row);
+    expect(history.state).toEqual({ preview: true, step: 2 });
+    const page = await screen.findByTestId('pdf-page');
+    await press(page, 'pointerdown');
+    fireEvent.click(page); // replaces the preview entry
+    await waitFor(() => expect(viewer.props?.initialPage).toBe(11));
+    expect(history.state).toEqual({ step: 2 });
+
+    viewer.props!.onLink!({ kind: 'goto', pdfPage: 12, rect: [0, 0, 0.1, 0.1] });
+    expect(history.state).toEqual({ fromLink: true, step: 3 });
+    await screen.findByText('‹ Вернуться к 2.09');
+
+    expect(fireEvent.click(screen.getByLabelText('На главный экран'))).toBe(false);
+    expect(go.mock.calls).toEqual([[-3]]);
+    go.mockRestore();
+  });
+
+  it('«‹ Главная» replaces the entry when the app was not opened at home', async () => {
+    sessionStorage.setItem('returnStack', JSON.stringify([{ doc: '2021', pdfPage: 11 }]));
+    await open('#/view/2027/25?via=link');
+    expect(history.state).toBeFalsy();
+    fireEvent.click(screen.getByText('‹ Вернуться к 2.09 (2021)'));
+    await waitFor(() => expect(location.hash).toBe('#/view/2021/11?via=back'));
+    expect(history.state).toBeFalsy(); // still unnumbered
+    fireEvent.click(screen.getByLabelText('На главный экран'));
+    await waitFor(() => expect(history.state).toEqual({ step: 0 }));
+    expect(location.hash).toBe('#/');
   });
 
   it('short tap navigates normally', async () => {

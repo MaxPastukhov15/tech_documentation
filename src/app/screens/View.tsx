@@ -6,7 +6,7 @@ import type { PdfCache } from '../pdfCache';
 import { watchVisibility } from '../visibility';
 import { Viewer } from '../viewer/Viewer';
 import type { Target, UserStore } from '../userStore';
-import { viewHref, type Via } from '../router';
+import { nextState, replaceEntry, viewHref, type Via } from '../router';
 import { createReturnStack } from '../viewer/returnStack';
 import { pageLabel } from '../labels';
 import { holdThumbs, ThumbContext } from '../thumbs/Thumb';
@@ -118,8 +118,9 @@ export function CatalogView({ catalog, pdfs, pdfCache, doc, pdfPage, hl, via, us
     // replaceState (unlike location.replace) fires no hashchange of its own.
     history.replaceState(history.state, '', viewHref(doc, cur.current));
     stack.push({ doc, pdfPage: cur.current });
+    const state = nextState(history.state, { fromLink: true }); // marks an entry that has its source right behind it
     location.hash = viewHref(target.doc, target.pdfPage, { hl: l.kind === 'article' ? l.articleId : undefined, via: 'link' });
-    history.replaceState({ fromLink: true }, ''); // marks an entry that has its source right behind it
+    history.replaceState(state, '');
   };
 
   const backDoc = back && catalog.documents.find(d => d.id === back.doc);
@@ -128,7 +129,7 @@ export function CatalogView({ catalog, pdfs, pdfCache, doc, pdfPage, hl, via, us
     if ((history.state as { fromLink?: boolean } | null)?.fromLink) { history.back(); return; }
     // the chain outlived the history (restored session): go there directly
     const to = stack.pop();
-    if (to) location.replace(viewHref(to.doc, to.pdfPage, { via: 'back' }));
+    if (to) replaceEntry(viewHref(to.doc, to.pdfPage, { via: 'back' }));
   };
 
   const i = info(page);

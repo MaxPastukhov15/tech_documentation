@@ -117,6 +117,21 @@ test('long press in section opens preview', async ({ page }) => {
   await expect(preview).toHaveCount(0);
 });
 
+test('home button does not lead back into the catalog', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
+  await openImpost70(page);
+  await page.locator('a.row.page', { hasText: '2.09' }).click();
+  await expect(page.locator('.viewer-nav span')).toHaveText('2.09', { timeout: 30_000 });
+
+  await page.locator('a.back').click();
+  await expect(page).toHaveURL(/\/(#\/)?$/);
+  await expect(page.locator('.tile').first()).toBeVisible();
+
+  await page.goBack();
+  expect(page.url()).not.toContain('#/view/');
+});
+
 test('section shows 2021 before 2027', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });

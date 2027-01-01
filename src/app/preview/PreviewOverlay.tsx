@@ -7,6 +7,7 @@ import { PdfPage } from '../viewer/PdfPage';
 import { fitScale } from '../viewer/canvasSize';
 import '../viewer/viewer.css';
 import { useLongPress } from './useLongPress';
+import { nextState, replaceEntry } from '../router';
 import { holdThumbs, ThumbContext } from '../thumbs/Thumb';
 
 export interface PreviewTarget { doc: string; pdfPage: number; href: string }
@@ -55,7 +56,7 @@ export function PreviewOverlay({ doc, pdfPage, href, onClose, error }: OverlayPr
       onContextMenu={e => e.preventDefault()}
       onClick={e => {
         if (!armed.current) return;
-        if ((e.target as Element).closest('.preview-page')) location.replace(href);
+        if ((e.target as Element).closest('.preview-page')) replaceEntry(href);
         else onClose();
       }}
     >
@@ -102,7 +103,7 @@ export function PreviewProvider({ pdfs, pdfCache, nav, children }:
   const [target, setTarget] = useState<PreviewTarget | null>(null);
   const [open] = useState(() => (t: PreviewTarget) => {
     // an entry of its own, so the system "Back" closes the preview and stays on the list
-    history.pushState({ preview: true }, '');
+    history.pushState(nextState(history.state, { preview: true }), '');
     setTarget(t);
   });
   useEffect(() => { setTarget(null); }, [nav]);

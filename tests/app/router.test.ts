@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vite-plus/test';
-import { parseHash, viewHref } from '../../src/app/router';
+import { describe, it, expect, vi } from 'vite-plus/test';
+import { goHome, parseHash, stepOf, viewHref, withStep } from '../../src/app/router';
 
 describe('router', () => {
   it('parses legacy catalog view hash', () => {
@@ -22,5 +22,36 @@ describe('router', () => {
     expect(parseHash('#/view/own/abc/2')).toEqual({ name: 'viewOwn', fileId: 'abc', pdfPage: 2 });
     expect(parseHash('#/view/2021/0')).toEqual({ name: 'home' });
     expect(parseHash('#/view/own/abc')).toEqual({ name: 'home' });
+  });
+});
+
+describe('history steps', () => {
+  const run = (state: unknown) => {
+    const h = { state, go: vi.fn() };
+    const loc = { replace: vi.fn() };
+    goHome(h, loc);
+    return { go: h.go, replace: loc.replace };
+  };
+  it('goHome goes back to the home entry', () => {
+    const { go, replace } = run({ step: 3 });
+    expect(go.mock.calls).toEqual([[-3]]);
+    expect(replace).not.toHaveBeenCalled();
+  });
+  it('goHome does nothing on the home entry', () => {
+    const { go, replace } = run({ step: 0 });
+    expect(go).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+  it('goHome replaces when the app was not opened at home', () => {
+    const { go, replace } = run(null);
+    expect(replace.mock.calls).toEqual([['#/']]);
+    expect(go).not.toHaveBeenCalled();
+  });
+  it('withStep keeps other state fields', () => {
+    expect(withStep({ fromLink: true }, 2)).toEqual({ fromLink: true, step: 2 });
+    expect(withStep(null, 0)).toEqual({ step: 0 });
+    expect(stepOf({ step: 2 })).toBe(2);
+    expect(stepOf({ preview: true })).toBeUndefined();
+    expect(stepOf(null)).toBeUndefined();
   });
 });

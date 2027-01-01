@@ -70,13 +70,13 @@ export function Home({ catalog, loadOwnText }: Props) {
         </div>
       ) : (
         <div>
+          {catalog?.documents.map(d => d.tocPdfPage !== undefined && (
+            <a class="row" key={d.id} href={viewHref(d.id, d.tocPdfPage)}>Оглавление {d.id}</a>
+          ))}
           <div class="tiles">
             {tiles.map(t => <a class="tile" key={t.id} href={`#/tile/${t.id}`}>{t.label}</a>)}
             {catalog && <a class="tile" href="#/all">Весь каталог</a>}
           </div>
-          {catalog?.documents.map(d => d.tocPdfPage !== undefined && (
-            <a class="row" key={d.id} href={viewHref(d.id, d.tocPdfPage)}>Оглавление {d.id}</a>
-          ))}
           <a class="row" href="#/bookmarks">★ Закладки · Недавние</a>
           <a class="row" href="#/files">📄 Мои файлы</a>
         </div>
