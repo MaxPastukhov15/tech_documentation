@@ -290,22 +290,27 @@ describe('screens', () => {
     expect(screen.queryByText(/Каталог ещё не загружен/)).toBeNull();
   });
 
-  it('search hit links to its document', async () => {
+  it('a search hit is one row on the page of the catalog, without page numbers', async () => {
     const { deps } = makeDeps();
     render(<App deps={deps} />);
     const input = await screen.findByRole('searchbox');
     fireEvent.input(input, { target: { value: '348' } });
-    const old = (await screen.findByText(/Штапик обзорный/)).closest('a')!;
-    expect(old.getAttribute('href')).toBe('#/view/2021/11?hl=3486');
-    expect(old.textContent).toContain('2.09');
-    expect(old.querySelector('.badge')!.textContent).toBe('2021');
-    const cur = screen.getByText(/Соединитель импоста/).closest('a')!;
+    const cur = (await screen.findByText(/Соединитель импоста/)).closest('a')!;
     expect(cur.getAttribute('href')).toBe('#/view/2027/25?hl=3486');
-    expect(cur.querySelector('.badge')!.textContent).toBe('2027');
+    expect(cur.textContent).toBe('3486 Соединитель импоста · Штапик · IVAPER 62');
+    expect(cur.querySelector('.badge')).toBeNull();
+    expect(screen.queryByText(/Штапик обзорный/)).toBeNull();
+    expect(screen.queryByText(/также/)).toBeNull();
+    fireEvent.input(input, { target: { value: '1702' } });
+    expect((await screen.findByText(/Штапик 1702/)).closest('a')!.getAttribute('href')).toBe('#/view/2021/11?hl=1702');
   });
 
-  it('shows only tiles that have pages', async () => {
-    const { deps } = makeDeps();
+  it('shows only tiles that have pages in the catalog', async () => {
+    const c = structuredClone(catalog);
+    // a page of 2021 whose only article 2027 has too: left out, and its tile with it
+    c.documents[0].pages.push({ pdfPage: 13, printed: null, system: 'all', section: 'Рольставни', tiles: ['rolstavni'] });
+    c.articles[0].locations[0].alsoOn = [13];
+    const { deps } = makeDeps({ current: { catalog: c, pdfs: {} } });
     render(<App deps={deps} />);
     expect(await screen.findByText('Штапик')).toBeTruthy();
     expect(screen.queryByText('Рольставни')).toBeNull();
@@ -427,28 +432,16 @@ describe('screens', () => {
     expect(await screen.findByText('В этой версии каталога нет таких страниц')).toBeTruthy();
   });
 
-  it('home shows toc link for 2021', async () => {
+  it('home shows one table of contents row under search', async () => {
     const { deps } = makeDeps();
     render(<App deps={deps} />);
-    expect((await screen.findByText('Оглавление 2021')).closest('a')!.getAttribute('href')).toBe('#/view/2021/7');
-    expect(screen.queryByText('Оглавление 2027')).toBeNull();
-  });
-
-  it('home shows tables of contents under search', async () => {
-    const both = {
-      ...catalog,
-      documents: catalog.documents.map(d => (d.id === '2027' ? { ...d, tocPdfPage: 2 } : d)),
-    };
-    const { deps } = makeDeps({ current: { catalog: both, pdfs: {} } });
-    render(<App deps={deps} />);
-    await screen.findByText('Оглавление 2021');
+    expect((await screen.findByText('Оглавление')).closest('a')!.getAttribute('href')).toBe('#/view/2021/7');
     const order = [...document.querySelectorAll('.search, a.row, a.tile')]
       .map(el => (el.classList.contains('search') ? 'search' : el.textContent));
-    expect(order.slice(0, 3)).toEqual(['search', 'Оглавление 2021', 'Оглавление 2027']);
-    expect(document.querySelector('a.tile')).not.toBeNull();
+    expect(order.slice(0, 2)).toEqual(['search', 'Оглавление']);
+    expect(screen.queryByText(/Оглавление 20/)).toBeNull();
     fireEvent.input(screen.getByPlaceholderText('Артикул или название…'), { target: { value: '3486' } });
-    await waitFor(() => expect(screen.queryByText('Оглавление 2021')).toBeNull());
-    expect(screen.queryByText('Оглавление 2027')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Оглавление')).toBeNull());
   });
 
   it('settings lists both documents', async () => {
@@ -466,14 +459,15 @@ describe('screens', () => {
     expect(await screen.findByText('Загружаем каталог (около 40 МБ)…')).toBeTruthy();
   });
 
-  it('tree has one top node per document', async () => {
+  it('the tree is one list of systems and their sections', async () => {
     location.hash = '#/all';
     const { deps } = makeDeps();
     render(<App deps={deps} />);
-    expect((await screen.findByText('Обзор 2021')).getAttribute('href')).toBe('#/view/2021/1');
-    expect(screen.getByText('IVAPER 70').getAttribute('href')).toBe('#/view/2021/11');
-    expect(screen.getByText('Каталог 2027').getAttribute('href')).toBe('#/view/2027/1');
-    expect(screen.getByText('IVAPER 62').getAttribute('href')).toBe('#/view/2027/25');
+    await screen.findByText('IVAPER 62');
+    const links = [...document.querySelectorAll('.tree a')].map(a => [a.textContent, a.getAttribute('href')]);
+    expect(links).toEqual([['Штапик', '#/tile/shtapik/62'], ['Штапик', '#/tile/shtapik/70'], ['Рамы', '#/tile/ramy/70']]);
+    expect(screen.getByText('IVAPER 70').closest('a')).toBeNull();
+    expect(screen.queryByText(/2021|2027/)).toBeNull();
   });
 
   it('bookmarks link to their document, old ones to 2027', async () => {
@@ -658,7 +652,7 @@ describe('screens', () => {
     const { service, draw } = fakeThumbs();
     const row = await openSection();
     const thumb = row.querySelector('.thumb')!;
-    expect(thumb.getAttribute('data-label')).toBe('2.09');
+    expect(thumb.getAttribute('data-label')).toBe('Штапик · IVAPER 70');
     expect(thumb.querySelector('img')).toBeNull();
     await waitFor(() => expect(service.want).toHaveBeenCalledWith('2021', 11, true));
     await draw('2021', 11);
@@ -892,11 +886,10 @@ describe('screens', () => {
     render(<App deps={withThumbs().deps} />);
     fireEvent.input(await screen.findByRole('searchbox'), { target: { value: '3486' } });
     await waitFor(() => expect(service.want).toHaveBeenCalledWith('2027', 25, true));
-    expect(service.want).toHaveBeenCalledWith('2021', 11, true);
-    expect([...document.querySelectorAll('a.hit .thumb')].map(t => t.getAttribute('data-label'))).toEqual(['2.09', 'стр. 33']);
+    expect([...document.querySelectorAll('a.hit .thumb')].map(t => t.getAttribute('data-label'))).toEqual(['Штапик · IVAPER 62']);
   });
 
-  it('bookmark and recent rows show thumbnail and document badge', async () => {
+  it('bookmark and recent rows show a thumbnail, no document badge', async () => {
     location.hash = '#/bookmarks';
     fakeThumbs();
     const { deps, userStore } = withThumbs();
@@ -908,8 +901,8 @@ describe('screens', () => {
     render(<App deps={deps} />);
     await screen.findAllByText('Штапик');
     expect([...document.querySelectorAll('a.row')].map(a =>
-      [a.querySelector('.badge')!.textContent, a.querySelector('.thumb')!.getAttribute('data-label')],
-    )).toEqual([['2021', '2.09'], ['2027', 'стр. 33']]);
+      [a.querySelector('.badge'), a.querySelector('.thumb')!.getAttribute('data-label')],
+    )).toEqual([[null, 'Штапик · IVAPER 70'], [null, 'Штапик · IVAPER 62']]);
   });
 
   it('settings shows thumbnail progress', async () => {
@@ -1039,7 +1032,7 @@ describe('app update', () => {
     location.hash = '#/all';
     const fake = fakeAppUpdate();
     open({}, fake);
-    await screen.findByText('Обзор 2021');
+    await screen.findByText('Весь каталог');
     await fake.found();
     expect(screen.queryByText(BANNER)).toBeNull();
   });

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { CatalogData } from '../../parser/types';
 import { resolveTarget, type Bookmark, type Recent, type Target, type UserStore } from '../userStore';
 import { viewHref, viewOwnHref } from '../router';
-import { pageLabel } from '../labels';
+import { titleOf } from '../book';
 import { Thumb, usePauseWhileScrolling } from '../thumbs/Thumb';
 import { PreviewLink } from '../preview/PreviewOverlay';
 
@@ -27,15 +27,13 @@ export function Bookmarks({ catalog, user }: Props) {
         return <div class="row missing"><span>{title}</span><small>не найден в текущей версии</small></div>;
       }
       if (t.source === 'own') return <a class="row" href={viewOwnHref(t.fileId, r.pdfPage)}>{title}</a>;
-      const doc = catalog?.documents.find(d => d.id === r.doc);
       return (
         <PreviewLink
           class="row page" doc={r.doc} pdfPage={r.pdfPage}
           href={viewHref(r.doc, r.pdfPage, { hl: t.articleId })}
         >
-          <Thumb doc={r.doc} pdfPage={r.pdfPage} label={doc ? pageLabel(doc, r.pdfPage) : String(r.pdfPage)} />
+          <Thumb doc={r.doc} pdfPage={r.pdfPage} label={catalog ? titleOf(catalog, r) : ''} />
           <span>{title}</span>
-          <b class="badge">{r.doc}</b>
         </PreviewLink>
       );
     };

@@ -1,5 +1,5 @@
 import type { Article, ArticleLocation, CatalogData } from '../parser/types';
-import { pageLabel } from './labels';
+import { homeOf, titleOf } from './book';
 
 export interface OwnPageText { fileId: string; fileName: string; pdfPage: number; text: string }
 export type SearchHit =
@@ -39,16 +39,15 @@ export function search(
 
   const cat: SearchHit[] = [];
   if (catalog) {
-    const docs = new Map(catalog.documents.map(d => [d.id, d]));
     cat.push(...catalog.articles
       .map(article => ({ article, s: score(article, nq, words) }))
       .filter(x => x.s > 0)
       .sort((a, b) => b.s - a.s || a.article.id.localeCompare(b.article.id, 'ru', { numeric: true }))
-      // one row per document; `locations` are already in document order
-      .flatMap(({ article }) => article.locations.flatMap((loc): SearchHit[] => {
-        const doc = docs.get(loc.doc);
-        return doc ? [{ kind: 'article', article, loc, label: pageLabel(doc, loc.pdfPage) }] : [];
-      }))
+      // one row per article, on its page of the catalog
+      .map(({ article }): SearchHit => {
+        const loc = homeOf(article);
+        return { kind: 'article', article, loc, label: titleOf(catalog, loc) };
+      })
       .slice(0, limit));
   }
 

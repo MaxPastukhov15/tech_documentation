@@ -1,23 +1,31 @@
-import type { CatalogData, TreeNode } from '../../parser/types';
-import { viewHref } from '../router';
+import type { CatalogData } from '../../parser/types';
+import { TILES } from '../../parser/sections';
+import { bookOf, pageOf } from '../book';
+import { tileHref } from '../router';
 
-function Node({ node, doc, pdfPage = node.pdfPage }: { node: TreeNode; doc: string; pdfPage?: number }) {
-  return (
-    <li>
-      <a class="row" href={viewHref(doc, pdfPage)}>{node.label}</a>
-      {node.children.length > 0 && <ul>{node.children.map(c => <Node key={c.label} node={c} doc={doc} />)}</ul>}
-    </li>
-  );
-}
+const SYSTEMS = ['62', '70', '74', '82', 'all'] as const;
+const sysLabel = (s: string) => (s === 'all' ? 'Все системы' : `IVAPER ${s}`);
 
+/** The catalog as systems and their sections; a section opens its ribbon. */
 export function AllTree({ catalog }: { catalog: CatalogData }) {
+  const pages = bookOf(catalog).map(s => pageOf(catalog, s)).filter(p => !!p);
+  const groups = SYSTEMS.map(system => ({
+    system,
+    tiles: TILES.filter(t => pages.some(p => p.system === system && p.tiles.includes(t.id))),
+  })).filter(g => g.tiles.length > 0);
   return (
     <div class="screen">
       <h1>Весь каталог</h1>
       <ul class="tree">
-        {/* tree[i] belongs to documents[i]; the document title opens it from the first page */}
-        {catalog.tree.map((n, i) => (
-          <Node key={catalog.documents[i].id} node={n} doc={catalog.documents[i].id} pdfPage={1} />
+        {groups.map(g => (
+          <li key={g.system}>
+            <span class="row">{sysLabel(g.system)}</span>
+            <ul>
+              {g.tiles.map(t => (
+                <li key={t.id}><a class="row" href={tileHref(t.id, g.system === 'all' ? undefined : g.system)}>{t.label}</a></li>
+              ))}
+            </ul>
+          </li>
         ))}
       </ul>
     </div>

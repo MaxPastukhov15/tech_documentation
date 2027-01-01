@@ -3,7 +3,7 @@ import type { CatalogData } from '../../parser/types';
 import { TILES } from '../../parser/sections';
 import { search, type OwnPageText, type SearchHit } from '../search';
 import { viewHref, viewOwnHref } from '../router';
-import { pageLabel } from '../labels';
+import { bookOf, pageOf } from '../book';
 import { Thumb, usePauseWhileScrolling } from '../thumbs/Thumb';
 import { PreviewLink } from '../preview/PreviewOverlay';
 
@@ -23,13 +23,12 @@ export function Home({ catalog, loadOwnText }: Props) {
     return () => { alive = false; };
   }, []);
 
-  const labelOf = (docId: string, pdfPage: number) => {
-    const doc = catalog?.documents.find(d => d.id === docId);
-    return doc ? pageLabel(doc, pdfPage) : String(pdfPage);
-  };
   const hasQuery = q.trim() !== '';
   const res = hasQuery ? search(q, catalog, ownText) : { catalog: [] as SearchHit[], own: [] as SearchHit[] };
-  const tiles = TILES.filter(t => catalog?.documents.some(d => d.pages.some(p => p.tiles.includes(t.id))));
+  const book = catalog ? bookOf(catalog) : [];
+  const tiles = TILES.filter(t => book.some(s => catalog && pageOf(catalog, s)?.tiles.includes(t.id)));
+  // the catalog has one table of contents: 2027 has none of its own, the one of 2021 is kept
+  const toc = catalog?.documents.find(d => d.tocPdfPage !== undefined);
 
   return (
     <div class="screen">
@@ -48,15 +47,7 @@ export function Home({ catalog, loadOwnText }: Props) {
             >
               <Thumb doc={h.loc.doc} pdfPage={h.loc.pdfPage} label={h.label} />
               <span class="text">
-                <span>
-                  {h.article.id} {h.loc.name}
-                  {h.loc.system && h.loc.system !== 'all' ? ` · IVAPER ${h.loc.system}` : ''}
-                  {` · ${h.label}`}
-                  <b class="badge">{h.loc.doc}</b>
-                </span>
-                {h.loc.alsoOn.length > 0 && (
-                  <small>также: {h.loc.alsoOn.map(p => labelOf(h.loc.doc, p)).join(', ')}</small>
-                )}
+                <span>{h.article.id} {h.loc.name} · {h.label}</span>
               </span>
             </PreviewLink>
           ))}
@@ -70,9 +61,7 @@ export function Home({ catalog, loadOwnText }: Props) {
         </div>
       ) : (
         <div>
-          {catalog?.documents.map(d => d.tocPdfPage !== undefined && (
-            <a class="row" key={d.id} href={viewHref(d.id, d.tocPdfPage)}>Оглавление {d.id}</a>
-          ))}
+          {toc?.tocPdfPage !== undefined && <a class="row" href={viewHref(toc.id, toc.tocPdfPage)}>Оглавление</a>}
           <div class="tiles">
             {tiles.map(t => <a class="tile" key={t.id} href={`#/tile/${t.id}`}>{t.label}</a>)}
             {catalog && <a class="tile" href="#/all">Весь каталог</a>}

@@ -6,7 +6,7 @@ const art = (id: string, numbers: string[], name: string): Article =>
   ({ id, numbers, locations: [{ doc: '2027', name, pdfPage: 1, alsoOn: [], system: null }] });
 const docInfo = (id: string, layout: 'obzor' | 'ivaper', printed: string): DocInfo => ({
   id, title: id, layout, pdfFile: '', pdfBytes: 0, pdfHash: id, links: {},
-  pages: [{ pdfPage: 1, printed, system: null, section: null, tiles: [] }],
+  pages: [{ pdfPage: 1, printed, system: '70', section: id === '2027' ? 'Рамы' : 'Импост', tiles: [] }],
 });
 
 const catalog: CatalogData = {
@@ -54,21 +54,21 @@ describe('search', () => {
   it('finds numberless by name', () => {
     expect(ids('рихтов')).toEqual(['Рихтовочная пластина']);
   });
-  it('page label, empty query, null catalog', () => {
+  it('label is the section of the page, not its number; empty query, null catalog', () => {
     const h = search('3486', catalog, []).catalog[0];
-    expect(h.kind === 'article' && h.label).toBe('стр. 7');
+    expect(h.kind === 'article' && h.label).toBe('Рамы · IVAPER 70');
     expect(search('  ', catalog, [])).toEqual({ catalog: [], own: [] });
     expect(search('x', null, []).catalog).toEqual([]);
   });
-  it('article in both documents gives two hits, 2021 first', () => {
+  it('an article in both documents gives one hit on its 2027 page', () => {
     const hits = search('1041', catalog, []).catalog;
-    expect(hits.map(h => h.kind === 'article' && [h.article.id, h.loc.doc, h.label])).toEqual([
-      ['1041', '2021', '2.09'], ['1041', '2027', 'стр. 7'],
+    expect(hits.map(h => h.kind === 'article' && [h.article.id, h.loc.doc, h.loc.name, h.label])).toEqual([
+      ['1041', '2027', 'Средник', 'Рамы · IVAPER 70'],
     ]);
   });
   it('matches the name of any location', () => {
-    expect(ids('средник')).toEqual(['1041', '1041']);
-    expect(ids('импост')).toEqual(['1041', '1041']);
+    expect(ids('средник')).toEqual(['1041']);
+    expect(ids('импост')).toEqual(['1041']);
   });
   it('limit counts rows', () => {
     expect(search('1041', catalog, [], 1).catalog).toHaveLength(1);
