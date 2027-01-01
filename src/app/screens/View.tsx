@@ -195,7 +195,8 @@ export function CatalogView({ catalog, pdfs, pdfCache, doc, pdfPage, hl, via, us
       <Viewer
         doc={pdf}
         pageCount={docInfo.pages.length}
-        initialPage={pdfPage}
+        // a catalog update reopens the viewer: it must stay on the page the reader is at
+        initialPage={cur.current}
         highlight={article ? (article.numbers.length ? article.numbers : [article.id]) : undefined}
         header={header || undefined}
         tag={doc}

@@ -26,10 +26,10 @@ describe('router', () => {
 });
 
 describe('history steps', () => {
-  const run = (state: unknown) => {
+  const run = (state: unknown, known?: number) => {
     const h = { state, go: vi.fn() };
     const loc = { replace: vi.fn() };
-    goHome(h, loc);
+    goHome(h, loc, known);
     return { go: h.go, replace: loc.replace };
   };
   it('goHome goes back to the home entry', () => {
@@ -46,6 +46,14 @@ describe('history steps', () => {
     const { go, replace } = run(null);
     expect(replace.mock.calls).toEqual([['#/']]);
     expect(go).not.toHaveBeenCalled();
+  });
+  it('goHome takes the known number of an entry that has lost its own', () => {
+    const { go, replace } = run(null, 2);
+    expect(go.mock.calls).toEqual([[-2]]);
+    expect(replace).not.toHaveBeenCalled();
+  });
+  it('goHome prefers the number of the entry itself', () => {
+    expect(run({ step: 3 }, 1).go.mock.calls).toEqual([[-3]]);
   });
   it('withStep keeps other state fields', () => {
     expect(withStep({ fromLink: true }, 2)).toEqual({ fromLink: true, step: 2 });

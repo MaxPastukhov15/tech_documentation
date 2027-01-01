@@ -89,12 +89,10 @@ export async function buildCatalogSet(inputs: DocInput[], now: Date): Promise<{ 
 
   const issues: BuildIssue[] = [];
   const documents: DocInfo[] = [];
-  const version = createHash('sha256').update(JSON.stringify(inputs.map(i => [i.source, i.overrides])));
   for (const d of docs) {
     const { links, issues: linkIssues } = docLinks(d, homes, articleIds);
     for (const i of [...d.doc.issues, ...linkIssues]) issues.push({ ...i, message: `${d.source.id}: ${i.message}` });
     const pdfHash = shortHash(createHash('sha256').update(d.pdf));
-    version.update(pdfHash);
     documents.push({
       id: d.source.id,
       title: d.source.title,
@@ -108,15 +106,15 @@ export async function buildCatalogSet(inputs: DocInput[], now: Date): Promise<{ 
     });
   }
 
-  const catalog: CatalogData = {
-    version: shortHash(version),
-    publishedAt: now.toISOString(),
-    documents,
-    articles,
-    tree: documents.map(d => {
-      const children = buildTree(d.pages);
-      return { label: d.title, pdfPage: children[0]?.pdfPage ?? 1, children };
-    }),
-  };
+  const tree = documents.map(d => {
+    const children = buildTree(d.pages);
+    return { label: d.title, pdfPage: children[0]?.pdfPage ?? 1, children };
+  });
+  // Phones download the catalog only when the version changes, so it covers what is built and not
+  // only the inputs: a change of the parser must reach them too. Nothing of the time of the build.
+  const built = { documents, articles, tree };
+  const version = createHash('sha256')
+    .update(JSON.stringify([inputs.map(i => [i.source, i.overrides]), built]));
+  const catalog: CatalogData = { version: shortHash(version), publishedAt: now.toISOString(), ...built };
   return { catalog, issues };
 }

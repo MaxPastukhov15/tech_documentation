@@ -234,12 +234,18 @@ export function App({ deps }: { deps: AppDeps }) {
           : (
             <a
               class="back" href="#/" aria-label="На главный экран"
-              onClick={e => { e.preventDefault(); goHome(history, location); }}
+              onClick={e => { e.preventDefault(); goHome(history, location, step.current); }}
             >
               ‹ Главная
             </a>
           )}
-        <a class="gear" href="#/settings" aria-label="Настройки">⚙</a>
+        <a
+          class="gear" href="#/settings" aria-label="Настройки"
+          // a link to the address on screen would drop the number of the entry
+          onClick={route.name === 'settings' ? e => e.preventDefault() : undefined}
+        >
+          ⚙
+        </a>
       </header>
       {/* a reload during the first download would start it over */}
       {appWaiting && route.name === 'home' && !(checking && !data) && (

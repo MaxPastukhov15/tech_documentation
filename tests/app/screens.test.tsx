@@ -644,6 +644,24 @@ describe('screens', () => {
     await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(1));
   });
 
+  it('a catalog update keeps the page the reader scrolled to', async () => {
+    const { deps, catalogStore } = makeDeps();
+    location.hash = '#/view/2021/11';
+    await rest(); // the hashchange of the opening would remount the viewer
+    const app = render(<App deps={deps} />);
+    await waitFor(() => expect(viewer.props?.initialPage).toBe(11));
+    viewer.props!.onPageChange(12);
+    const mounts = viewer.mounts;
+    catalogStore.current.mockResolvedValue({ catalog, pdfs: { '2021': new Blob(), '2027': new Blob() } });
+    catalogStore.checkForUpdate.mockResolvedValue('updated');
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(viewer.mounts).toBe(mounts + 1));
+    expect(viewer.props!.initialPage).toBe(12);
+    // the replaced and the new document are closed here, not during the next test
+    app.unmount();
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(2));
+  });
+
   it('preview closes by a tap outside and by the system Back', async () => {
     const { service } = fakeThumbs();
     const row = await openSection();
@@ -691,6 +709,29 @@ describe('screens', () => {
 
     expect(fireEvent.click(screen.getByLabelText('На главный экран'))).toBe(false);
     expect(go.mock.calls).toEqual([[-3]]);
+    go.mockRestore();
+  });
+
+  it('⚙ on the settings screen does not navigate', async () => {
+    render(<App deps={makeDeps().deps} />);
+    await waitFor(() => expect(history.state).toEqual({ step: 0 }));
+    // queried anew each time: the header is rebuilt, and the node may become another link
+    const gear = () => screen.getByLabelText('Настройки', { selector: 'a' });
+    expect(fireEvent.click(gear())).toBe(true);
+    await screen.findByRole('heading', { name: 'Настройки' });
+    expect(fireEvent.click(gear())).toBe(false);
+  });
+
+  it('«‹ Главная» walks back from an entry that has lost its number', async () => {
+    const go = vi.spyOn(history, 'go').mockImplementation(() => {});
+    render(<App deps={makeDeps().deps} />);
+    await waitFor(() => expect(history.state).toEqual({ step: 0 }));
+    location.hash = '#/bookmarks';
+    await waitFor(() => expect(history.state).toEqual({ step: 1 }));
+    await screen.findByLabelText('На главный экран');
+    history.replaceState(null, ''); // a link to the same address does this
+    fireEvent.click(screen.getByLabelText('На главный экран'));
+    expect(go.mock.calls).toEqual([[-1]]);
     go.mockRestore();
   });
 

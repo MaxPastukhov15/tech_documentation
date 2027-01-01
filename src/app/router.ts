@@ -87,9 +87,12 @@ export function replaceEntry(href: string): void {
   if (step !== undefined) history.replaceState(withStep(null, step), '');
 }
 
-/** Back to the home entry, so that the system "Back" from there does not return into the catalog. */
-export function goHome(h: Pick<History, 'state' | 'go'>, loc: Pick<Location, 'replace'>): void {
-  const step = stepOf(h.state);
+/**
+ * Back to the home entry, so that the system "Back" from there does not return into the catalog.
+ * `known` is the number of the entry on screen, for when its state has lost it.
+ */
+export function goHome(h: Pick<History, 'state' | 'go'>, loc: Pick<Location, 'replace'>, known?: number): void {
+  const step = stepOf(h.state) ?? known;
   if (step === undefined) loc.replace('#/');
   else if (step > 0) h.go(-step);
 }
