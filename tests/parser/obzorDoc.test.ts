@@ -45,6 +45,11 @@ describe('real obzor 2021', () => {
     expect(byCode('6.01').tiles).toEqual(['rolstavni']);
   });
 
+  it('lists every section of a page with several headings', () => {
+    expect(byCode('2.10').section).toBe('Штульп, Штапик');
+    expect(byCode('3.06').section).toBe('Импост, Штапик');
+  });
+
   it('takes articles from the table of contents', () => {
     // TOC row of 1702: code 2.16, but its link goes to page 1.18; the link wins.
     expect(article('1702')!.pdfPage).toBe(39);
@@ -92,5 +97,30 @@ describe('obzor layout rules', () => {
       expect.stringContaining('Код страницы не определён у 1 из 2'),
       expect.stringContaining('Не сопоставлено со страницей 1 из 2'),
     ]);
+  });
+
+  it('page with two headings lists both in section', () => {
+    const doc = parseObzorDoc([toc, page(2, 'ШТУЛЬП IVAPER 70', '1052 штульп', 'ШТАПИК IVAPER 70', '1.01')], [], {});
+    expect(doc.pages[1]).toMatchObject({ section: 'Штульп, Штапик', tiles: ['impost', 'shtapik'] });
+  });
+
+  it('keeps multi-word headings and two headings of one tile', () => {
+    const doc = parseObzorDoc([
+      toc,
+      page(2, 'СОВМЕСТИМОСТЬ АРМИРОВАНИЙ', 'ПРОГРАММА ЛАМИНАЦИИ* ОСНОВНАЯ', '1.01'),
+      page(3, 'ИМПОСТ IVAPER 62', 'ШТУЛЬП IVAPER 62', '1.02'),
+    ], [], {});
+    expect(doc.pages[1].section).toBe('Совместимость армирований, Программа ламинации');
+    expect(doc.pages[2]).toMatchObject({ section: 'Импост, Штульп', tiles: ['impost'] });
+  });
+
+  it('continuation page takes only the last section', () => {
+    const doc = parseObzorDoc([toc, page(2, 'ШТУЛЬП IVAPER 70', 'ШТАПИК IVAPER 70', '1.01'), page(3, '1.02'), page(4, '1.03')], [], {});
+    for (const p of doc.pages.slice(2)) expect(p).toMatchObject({ section: 'Штапик', tiles: ['shtapik'] });
+  });
+
+  it('single heading keeps tile label', () => {
+    const doc = parseObzorDoc([toc, page(2, 'РАМЫ IVAPER 70', '1.01'), page(3, 'ШТУЛЬП IVAPER 70', '1.02')], [], {});
+    expect(doc.pages.slice(1).map(p => p.section)).toEqual(['Рамы', 'Импост']);
   });
 });

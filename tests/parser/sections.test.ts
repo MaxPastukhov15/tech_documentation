@@ -41,4 +41,9 @@ describe('assignSections', () => {
     expect(tree[0].label).toBe('IVAPER 62');
     expect(tree[0].children.find(c => c.label === 'Рамы')?.pdfPage).toBe(10);
   });
+  it('tree gives each section of a combined label its own node', () => {
+    const p = (pdfPage: number, section: string): PageInfo => ({ pdfPage, printed: null, system: '70', section, tiles: [] });
+    const tree = buildTree([p(1, 'Штульп, Штапик'), p(2, 'Штапик')]);
+    expect(tree[0].children.map(c => [c.label, c.pdfPage])).toEqual([['Штульп', 1], ['Штапик', 1]]);
+  });
 });

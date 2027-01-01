@@ -88,20 +88,19 @@ export function buildTree(pages: PageInfo[]): TreeNode[] {
   const shared: TreeNode[] = [];
   for (const p of pages) {
     if (!p.section || !p.system) continue;
-    if (p.system === 'all') {
-      if (!shared.some(n => n.label === p.section)) {
-        shared.push({ label: p.section, pdfPage: p.pdfPage, children: [] });
+    let nodes = shared;
+    if (p.system !== 'all') {
+      const label = `IVAPER ${p.system}`;
+      let node = systems.find(n => n.label === label);
+      if (!node) {
+        node = { label, pdfPage: p.pdfPage, children: [] };
+        systems.push(node);
       }
-      continue;
+      nodes = node.children;
     }
-    const label = `IVAPER ${p.system}`;
-    let node = systems.find(n => n.label === label);
-    if (!node) {
-      node = { label, pdfPage: p.pdfPage, children: [] };
-      systems.push(node);
-    }
-    if (!node.children.some(c => c.label === p.section)) {
-      node.children.push({ label: p.section, pdfPage: p.pdfPage, children: [] });
+    // A page with several sections ("Штульп, Штапик") belongs to each of them.
+    for (const section of p.section.split(', ')) {
+      if (!nodes.some(n => n.label === section)) nodes.push({ label: section, pdfPage: p.pdfPage, children: [] });
     }
   }
   return [...systems, ...shared];

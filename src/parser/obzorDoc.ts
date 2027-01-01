@@ -27,15 +27,24 @@ const HEADINGS: [RegExp, TileId][] = ([
   ['УСЛОВНЫЕ ОБОЗНАЧЕНИЯ', 'oboznacheniya'],
 ] as const).map(([words, tile]) => [new RegExp(`^(?:${words})(?![А-ЯЁ])`), tile]);
 
-/** Tiles of the headings on a page, in reading order. A heading starts its line; mentions inside text do not count. */
-function headingTiles(lines: string[]): TileId[] {
-  const out: TileId[] = [];
+interface Heading { name: string; tile: TileId } // name: the printed heading words, "Совместимость армирований"
+
+/** Headings on a page, in reading order. A heading starts its line; mentions inside text do not count. */
+function headings(lines: string[]): Heading[] {
+  const out: Heading[] = [];
   for (const line of lines) {
-    const tile = HEADINGS.find(([re]) => re.test(line))?.[1];
-    if (tile && !out.includes(tile)) out.push(tile);
+    for (const [re, tile] of HEADINGS) {
+      const words = re.exec(line)?.[0];
+      if (!words) continue;
+      const name = words[0] + words.slice(1).toLowerCase();
+      if (!out.some(h => h.name === name)) out.push({ name, tile });
+      break;
+    }
   }
   return out;
 }
+
+const tileLabel = (tile: TileId): string => TILES.find(t => t.id === tile)!.label;
 
 // ------------------------------------------------------------ page codes
 
@@ -56,12 +65,13 @@ function pageCode(p: PageText, previous: string | null): string | null {
   const found = p.lines.flatMap(l => l.match(CODE) ?? []);
   const next = expected.find(e => found.includes(e));
   if (next) return next;
-  return p.lines.filter(l => headingTiles([l]).length > 0).flatMap(l => l.match(CODE) ?? [])[0] ?? null;
+  return p.lines.filter(l => headings([l]).length > 0).flatMap(l => l.match(CODE) ?? [])[0] ?? null;
 }
 
 function parsePages(texts: PageText[], isToc: (p: PageText) => boolean): PageInfo[] {
   const out: PageInfo[] = [];
   let previous: string | null = null; // last detected code
+  let carried: Pick<PageInfo, 'section' | 'tiles'> = { section: null, tiles: [] }; // last section of the previous page
   for (const p of texts) {
     if (isToc(p)) {
       out.push({ pdfPage: p.pdfPage, printed: null, system: 'all', section: 'Оглавление', tiles: [] });
@@ -69,14 +79,16 @@ function parsePages(texts: PageText[], isToc: (p: PageText) => boolean): PageInf
     }
     const printed = pageCode(p, previous);
     if (printed !== null) previous = printed;
-    let tiles = headingTiles(p.lines);
-    let section = TILES.find(t => t.id === tiles[0])?.label ?? null;
-    // A coded page without a heading continues the previous page of the same chapter.
-    const before = out[out.length - 1];
-    if (tiles.length === 0 && printed !== null && before?.printed?.[0] === printed[0]) {
-      tiles = before.tiles;
-      section = before.section;
+    const found = headings(p.lines);
+    let tiles = [...new Set(found.map(h => h.tile))];
+    // One heading is named by its tile; a page with several lists them as printed.
+    let section = found.length > 1 ? found.map(h => h.name).join(', ') : found[0] ? tileLabel(found[0].tile) : null;
+    // A coded page without a heading continues the last section of the previous page of the same chapter.
+    if (found.length === 0 && printed !== null && out[out.length - 1]?.printed?.[0] === printed[0]) {
+      ({ section, tiles } = carried);
     }
+    const last = found[found.length - 1];
+    carried = found.length > 1 ? { section: last.name, tiles: [last.tile] } : { section, tiles };
     out.push({ pdfPage: p.pdfPage, printed, system: printed === null ? 'all' : CHAPTER_SYSTEM[printed[0]], section, tiles });
   }
   return out;
