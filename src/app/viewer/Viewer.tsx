@@ -20,7 +20,8 @@ export interface ViewerProps {
   onPageChange: (pdfPage: number) => void;
   onBookmark: () => void;
   linksOf?: (pdfPage: number) => PageLink[];
-  onLink?: (l: PageLink) => void;
+  /** `pdfPage` is the page the link was tapped on: several are on screen. */
+  onLink?: (l: PageLink, pdfPage: number) => void;
   footer?: ComponentChildren;
 }
 
@@ -57,6 +58,7 @@ export function Viewer(props: ViewerProps) {
   const anchor = useRef({ page: initial, frac: 0, y: 0, fx: 0.5, x: 180 });
   const ownTop = useRef(-1); // the scrollTop set here, so that its event is not taken for the reader's
   const highlighted = useRef(false);
+  const seenTop = useRef(0); // where the ribbon was when last looked at
   const moved = useRef({ top: 0, at: 0 }); // the last scroll of the reader, to tell its speed
   const later = useRef<number | undefined>(undefined);
   const ready = sizes.size > 0;
@@ -75,10 +77,13 @@ export function Viewer(props: ViewerProps) {
       heights.push((h * scale) / dpr);
       width = Math.max(width, widths[p - 1]);
     }
-    return { scales, widths, heights, width, tops: offsets(heights, GAP) };
+    // read before the new sizes reach the screen, which may clamp the position
+    const at = body.current?.scrollTop ?? 0;
+    return { scales, widths, heights, width, tops: offsets(heights, GAP), at };
   }, [sizes, view.w, zoom, pageCount, dpr]);
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
+  const applied = useRef({ ...layout, heights: [] as number[] }); // the one on screen; none yet
 
   const viewHeight = () => body.current?.clientHeight || view.h;
   const draw = (scrollTop: number) => {
@@ -90,6 +95,13 @@ export function Viewer(props: ViewerProps) {
     setPages(old => (sameList(old, next) ? old : next));
   };
 
+  const anchorAt = (y: number, { tops, heights }: typeof layout) => {
+    const a = anchor.current;
+    a.page = pageAt(tops, y);
+    a.frac = (y - tops[a.page - 1]) / heights[a.page - 1];
+    a.y = 0;
+  };
+
   const onScroll = () => {
     const el = body.current;
     if (!el || !ready) return;
@@ -98,13 +110,12 @@ export function Viewer(props: ViewerProps) {
     a.x = el.clientWidth / 2;
     a.fx = (el.scrollLeft + a.x) / width;
     const y = el.scrollTop;
+    seenTop.current = y;
     if (Math.abs(y - ownTop.current) < 1) return;
     ownTop.current = -1;
     highlighted.current = true; // the reader has moved on
     setAlone(false);
-    a.page = pageAt(tops, y);
-    a.frac = (y - tops[a.page - 1]) / heights[a.page - 1];
-    a.y = 0;
+    anchorAt(y, layoutRef.current);
     setCurrent(currentPage(tops, heights, y, viewHeight()));
     const now = performance.now();
     const fling = Math.abs(y - moved.current.top) > FLING * (now - moved.current.at);
@@ -125,17 +136,34 @@ export function Viewer(props: ViewerProps) {
   // before the paint: the page on screen must not be seen jumping
   useLayoutEffect(() => {
     const el = body.current;
+    const previous = applied.current;
+    applied.current = layout;
     if (!el || !ready) return;
     const { tops, heights, width } = layout;
     const a = anchor.current;
-    const before = el.scrollTop;
-    el.scrollTop = Math.max(0, tops[a.page - 1] + a.frac * heights[a.page - 1] - a.y);
-    el.scrollLeft = Math.max(0, a.fx * width - a.x);
-    ownTop.current = el.scrollTop;
-    // a jump made here is not a fling
-    if (Math.abs(el.scrollTop - before) >= 1) moved.current = { top: el.scrollTop, at: 0 };
-    // after a pinch another page may be in the middle
-    if (a.y !== 0) setCurrent(currentPage(tops, heights, el.scrollTop, viewHeight()));
+    // the reader may have scrolled on, the event still on its way: keep the place they are at now.
+    // Not on the first layout: there is nothing of theirs to keep yet.
+    const now = layout === previous ? el.scrollTop : layout.at;
+    const movedOn = previous.heights.length > 0 && seenTop.current >= 0 && Math.abs(now - seenTop.current) >= 1;
+    if (movedOn) {
+      anchorAt(now, previous);
+      a.x = el.clientWidth / 2;
+      a.fx = (el.scrollLeft + a.x) / previous.width;
+      highlighted.current = true;
+      setAlone(false);
+    }
+    const top = Math.max(0, tops[a.page - 1] + a.frac * heights[a.page - 1] - a.y);
+    const left = Math.max(0, a.fx * width - a.x);
+    // a write stops the momentum of a scroll on iOS: only when something has to be corrected
+    if (Math.abs(top - el.scrollTop) >= 1) {
+      el.scrollTop = top;
+      ownTop.current = el.scrollTop;
+      moved.current = { top: el.scrollTop, at: 0 }; // a jump made here is not a fling
+    }
+    if (Math.abs(left - el.scrollLeft) >= 1) el.scrollLeft = left;
+    seenTop.current = el.scrollTop;
+    // another page may be in the middle: after a pinch, or when the reader has moved on
+    if (movedOn || a.y !== 0) setCurrent(currentPage(tops, heights, el.scrollTop, viewHeight()));
     if (later.current === undefined) draw(el.scrollTop); // a fling draws when it pauses
   }, [layout, view.h]);
 
@@ -246,13 +274,14 @@ export function Viewer(props: ViewerProps) {
       fx: (el.scrollLeft + g.midX) / width, x: g.midX,
     };
     highlighted.current = true;
+    seenTop.current = el.scrollTop;
     zoomRef.current = z;
     setZoom(z);
     setAlone(false);
   };
   // the click that follows a drag or a pinch is not a tap
-  const follow = (l: PageLink) => {
-    if (!gesture.current.moved) props.onLink?.(l);
+  const follow = (l: PageLink, pdfPage: number) => {
+    if (!gesture.current.moved) props.onLink?.(l, pdfPage);
   };
   const label = labelOf(current);
   const path = header ? `${header} › ${label}` : label;
@@ -287,7 +316,7 @@ export function Viewer(props: ViewerProps) {
                   <PdfPage doc={doc} pdfPage={p} scale={layout.scales[i]}
                     highlight={p === initial ? highlight : undefined} onFound={onFound}
                     onDrawn={p === initial ? () => setAlone(false) : undefined}
-                    links={props.linksOf?.(p)} onLink={follow} />
+                    links={props.linksOf?.(p)} onLink={l => follow(l, p)} />
                 )}
               </div>
             );

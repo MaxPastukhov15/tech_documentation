@@ -160,16 +160,16 @@ export function CatalogView({ catalog, pdfs, pdfCache, doc, pdfPage, hl, via, us
     };
   };
 
-  const follow = (l: PageLink) => {
+  const follow = (l: PageLink, from: number) => {
     const target = l.kind === 'goto'
       ? { doc, pdfPage: l.pdfPage }
       : resolveArticleLink(l.articleId, doc, homesOf(catalog));
     if (!target) return;
-    // "Back" must return to the page on screen, not the one the viewer was opened at.
+    // "Back" must return to the page the link is on, not the one the viewer was opened at.
     // replaceState (unlike location.replace) fires no hashchange of its own.
     forget();
-    history.replaceState(history.state, '', viewHref(doc, cur.current));
-    stack.push({ doc, pdfPage: cur.current });
+    history.replaceState(history.state, '', viewHref(doc, from));
+    stack.push({ doc, pdfPage: from });
     const state = nextState(history.state, { fromLink: true }); // marks an entry that has its source right behind it
     location.hash = viewHref(target.doc, target.pdfPage, { hl: l.kind === 'article' ? l.articleId : undefined, via: 'link' });
     history.replaceState(state, '');

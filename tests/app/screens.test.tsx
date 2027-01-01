@@ -482,7 +482,7 @@ describe('screens', () => {
   it('tapping article link pushes current page and navigates with via=link', async () => {
     await open('#/view/2021/12');
     expect(viewer.props!.linksOf!(12)).toEqual([]);
-    viewer.props!.onLink!({ ...link, rect: [...link.rect] });
+    viewer.props!.onLink!({ ...link, rect: [...link.rect] }, 12);
     expect(location.hash).toBe('#/view/2021/11?hl=3486&via=link');
     expect(stored()).toEqual([{ doc: '2021', pdfPage: 12 }]);
     const button = await screen.findByText('‹ Вернуться к с. 12');
@@ -497,11 +497,20 @@ describe('screens', () => {
   it('returns to the page where the link was tapped after swiping', async () => {
     await open('#/view/2021/11');
     viewer.props!.onPageChange(12);
-    viewer.props!.onLink!({ kind: 'goto', pdfPage: 11, rect: [0, 0, 0.1, 0.1] });
+    viewer.props!.onLink!({ kind: 'goto', pdfPage: 11, rect: [0, 0, 0.1, 0.1] }, 12);
     expect(location.hash).toBe('#/view/2021/11?via=link');
     expect(stored()).toEqual([{ doc: '2021', pdfPage: 12 }]);
     expect(await screen.findByText('‹ Вернуться к с. 12')).toBeTruthy();
     await waitFor(() => expect(viewer.props!.initialPage).toBe(11));
+  });
+
+  it('a link on a page below the middle one returns to that page', async () => {
+    await open('#/view/2021/11');
+    viewer.props!.onPageChange(11);
+    viewer.props!.onLink!({ kind: 'goto', pdfPage: 11, rect: [0, 0, 0.1, 0.1] }, 12);
+    expect(stored()).toEqual([{ doc: '2021', pdfPage: 12 }]);
+    fireEvent.click(await screen.findByText('‹ Вернуться к с. 12'));
+    await waitFor(() => expect(location.hash).toBe('#/view/2021/12'));
   });
 
   it('return label names the other document', async () => {
@@ -512,7 +521,7 @@ describe('screens', () => {
 
   it('return button and system back walk a 3-step chain', async () => {
     const goto = (pdfPage: number) =>
-      viewer.props!.onLink!({ kind: 'goto', pdfPage, rect: [0, 0, 0.1, 0.1] });
+      viewer.props!.onLink!({ kind: 'goto', pdfPage, rect: [0, 0, 0.1, 0.1] }, viewer.props!.initialPage);
     const onPage = (n: number) => waitFor(() => expect(viewer.props!.initialPage).toBe(n));
     await open('#/view/2021/11');
     goto(12);
@@ -676,7 +685,7 @@ describe('screens', () => {
     await waitFor(() => expect(viewer.props?.initialPage).toBe(11));
     expect(history.state).toEqual({ step: 2 });
 
-    viewer.props!.onLink!({ kind: 'goto', pdfPage: 12, rect: [0, 0, 0.1, 0.1] });
+    viewer.props!.onLink!({ kind: 'goto', pdfPage: 12, rect: [0, 0, 0.1, 0.1] }, 11);
     expect(history.state).toEqual({ fromLink: true, step: 3 });
     await screen.findByText('‹ Вернуться к 2.09');
 

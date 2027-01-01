@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from 'vite-plus/test';
-import { render, cleanup, fireEvent, waitFor, act } from '@testing-library/preact';
+import { render, screen, cleanup, fireEvent, waitFor, act } from '@testing-library/preact';
 import type { PDFDocumentProxy } from '../../src/app/pdf';
 import { visiblePages, currentPage, offsets } from '../../src/app/viewer/ribbon';
 
@@ -13,7 +13,11 @@ vi.mock('../../src/app/viewer/PdfPage', async () => {
       // what the real one does once its text layer is there
       useEffect(() => { if (p.highlight) p.onFound?.(highlighted.el); }, [p.doc]);
       useEffect(() => { if (!drawing.held) p.onDrawn?.(); }, [p.doc]);
-      return <div data-testid="pdf-page" data-page={p.pdfPage} />;
+      return (
+        <div data-testid="pdf-page" data-page={p.pdfPage}>
+          {p.links?.map(l => <button onClick={() => p.onLink!(l)}>link of {p.pdfPage}</button>)}
+        </div>
+      );
     },
   };
 });
@@ -165,6 +169,50 @@ describe('ribbon', () => {
     expect(body().scrollLeft).toBeCloseTo(150, 0);
     expect(body().classList.contains('zoomed')).toBe(true);
     expect(mounted().length).toBeLessThanOrEqual(3);
+  });
+
+  it('a tapped link reports the page it is on, not the one in the middle', async () => {
+    const onLink = vi.fn();
+    const link = { kind: 'goto' as const, pdfPage: 40, rect: [0, 0, 0.1, 0.1] as [number, number, number, number] };
+    await open({ initialPage: 10, linksOf: () => [link], onLink });
+    await waitFor(() => expect(mounted()).toContain(11));
+    expect(cur()).toBe(10);
+    fireEvent.click(screen.getByText('link of 11'));
+    expect(onLink).toHaveBeenCalledWith(link, 11);
+  });
+
+  it('a page measured mid-scroll does not pull the reader back', async () => {
+    let measure = () => {};
+    const late = new Promise<void>(r => { measure = r; });
+    const doc = { getPage: async (p: number) => {
+      if (p === 9) await late;
+      return { getViewport: () => ({ width: 360, height: p === 9 ? 700 : 500 }) };
+    } } as unknown as PDFDocumentProxy;
+    await open({ initialPage: 10, doc });
+    await waitFor(() => expect(mounted()).toContain(11));
+    body().scrollTop += 300; // the ribbon has moved, its scroll event is still on the way
+    const moved = body().scrollTop;
+    await act(async () => { measure(); await late; });
+    await waitFor(() => expect(height(9)).toBe(700));
+    expect(body().scrollTop).toBe(moved + 200); // the same place, page 9 above it 200 px taller
+    expect(cur()).toBe(11);
+  });
+
+  it('nothing is written to the scroll position when nothing has to be corrected', async () => {
+    let measure = () => {};
+    const late = new Promise<void>(r => { measure = r; });
+    const doc = { getPage: async (p: number) => {
+      if (p === 9) await late;
+      return { getViewport: () => ({ width: 360, height: 500 }) };
+    } } as unknown as PDFDocumentProxy;
+    await open({ initialPage: 10, doc });
+    await waitFor(() => expect(mounted()).toContain(11));
+    const writes = vi.fn();
+    const top = body().scrollTop;
+    Object.defineProperty(body(), 'scrollTop', { configurable: true, get: () => top, set: writes });
+    await act(async () => { measure(); await late; });
+    await waitFor(() => expect(mounted()).toContain(9));
+    expect(writes).not.toHaveBeenCalled();
   });
 
   it('no page buttons and horizontal swipe does not change page', async () => {

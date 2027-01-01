@@ -59,6 +59,6 @@ describe('LinkLayer', () => {
     fireEvent.pointerDown(link, at(4, 100, 100));
     fireEvent.pointerUp(link, at(4, 101, 101));
     fireEvent.click(link);
-    expect(onLink).toHaveBeenCalledWith(links[0]);
+    expect(onLink).toHaveBeenCalledWith(links[0], 1);
   });
 });
