@@ -64,6 +64,10 @@ const catalog: CatalogData = {
       { doc: '2021', name: 'Штапик обзорный', pdfPage: 11, alsoOn: [], system: '70' },
       { doc: '2027', name: 'Соединитель импоста', pdfPage: 25, alsoOn: [26], system: '62' },
     ],
+  }, {
+    // only in 2021: keeps page 11 in the catalog
+    id: '1702', numbers: ['1702'],
+    locations: [{ doc: '2021', name: 'Штапик 1702', pdfPage: 11, alsoOn: [], system: '70' }],
   }],
 };
 
@@ -126,7 +130,7 @@ const paused = (s: { pause: { mock: { calls: unknown[] } }; resume: { mock: { ca
 beforeEach(() => { location.hash = '#/'; sessionStorage.clear(); history.replaceState(null, ''); thumbs.service = null; pdf.destroy.mockClear(); pdf.load.mockClear(); viewer.props = null; viewer.mounts = 0; show('visible'); });
 afterEach(async () => {
   cleanup(); vi.unstubAllGlobals(); vi.useRealTimers();
-  await new Promise(r => setTimeout(r)); // unmounting closes the cached pdfs a tick later
+  await new Promise(r => setTimeout(r, 20)); // unmounting closes the cached pdfs a little later
 });
 
 /** What the browser does when the app goes to the background and comes back. */
@@ -139,17 +143,22 @@ async function openViewer() {
   location.hash = '#/view/2021/11';
   const made = makeDeps();
   render(<App deps={made.deps} />);
-  await waitFor(() => expect(viewer.props?.initialPage).toBe(11));
+  await waitFor(() => expect(pageOn()).toBe(11));
   return made;
 }
 
 async function go(hash: string, page: number) {
   viewer.props = null;
   location.hash = hash;
-  await waitFor(() => expect(viewer.props?.initialPage).toBe(page));
+  await waitFor(() => expect(pageOn()).toBe(page));
 }
 
-const renderPages = (n: number) => { for (let i = 0; i < n; i++) countRender(viewer.props!.doc); };
+/** The pdf page the viewer was opened at (the pages of the test catalog are all different). */
+const pageOn = () => { const p = viewer.props; return p ? p.slots[p.initialPage - 1]?.pdfPage : undefined; };
+/** The place of a pdf page in the ribbon. */
+const ix = (pdfPage: number) => viewer.props!.slots.findIndex(s => s.pdfPage === pdfPage) + 1;
+const docOn = () => { const p = viewer.props!; return p.docs[p.slots[p.initialPage - 1].doc]; };
+const renderPages = (n: number) => { for (let i = 0; i < n; i++) countRender(docOn()); };
 /** Lets hash changes, effects and the closing of documents happen. */
 const rest = () => act(() => new Promise<void>(r => setTimeout(r, 50)));
 
@@ -166,7 +175,7 @@ describe('pdf memory', () => {
   it('pagehide closes the documents too', async () => {
     await openViewer();
     act(() => { window.dispatchEvent(new Event('pagehide')); });
-    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(2)); // the catalog is both documents
   });
 
   it('viewer re-renders after returning from background', async () => {
@@ -174,24 +183,24 @@ describe('pdf memory', () => {
     // the hashchange of the opening may still remount the viewer: act() applies it only at its end
     await rest();
     await rest();
-    const first = viewer.props!.doc;
+    const first = docOn();
     const mounts = viewer.mounts;
     act(() => show('hidden'));
-    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(2));
     act(() => show('visible'));
-    await waitFor(() => expect(viewer.props!.doc).not.toBe(first));
-    expect(pdf.load).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(docOn()).not.toBe(first));
+    expect(pdf.load).toHaveBeenCalledTimes(4);
     await rest();
     expect(viewer.mounts).toBe(mounts); // the same viewer: page and zoom stay
   });
 
   it('coming back to documents that are still open changes nothing', async () => {
     await openViewer();
-    const first = viewer.props!.doc;
+    const first = docOn();
     act(() => { window.dispatchEvent(new Event('pageshow')); });
     await rest();
-    expect(viewer.props!.doc).toBe(first);
-    expect(pdf.load).toHaveBeenCalledTimes(1);
+    expect(docOn()).toBe(first);
+    expect(pdf.load).toHaveBeenCalledTimes(2);
   });
 
   it('the viewer recovers when a later reopen succeeds', async () => {
@@ -199,7 +208,7 @@ describe('pdf memory', () => {
     await rest();
     await rest();
     act(() => show('hidden'));
-    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(2));
     pdf.load.mockImplementationOnce(async () => { throw new Error('нет памяти'); });
     act(() => show('visible'));
     await screen.findByText('нет памяти');
@@ -230,16 +239,20 @@ describe('pdf memory', () => {
 
   it('leaving viewer keeps a document with 20 or fewer rendered pages', async () => {
     await openViewer();
+    await rest();
+    pdf.destroy.mockClear(); // the previous test may still be closing its documents
     renderPages(20);
     location.hash = '#/';
     await rest();
     expect(pdf.destroy).not.toHaveBeenCalled();
     await go('#/view/2021/12', 12);
-    expect(pdf.load).toHaveBeenCalledTimes(1);
+    expect(pdf.load).toHaveBeenCalledTimes(2);
   });
 
   it('viewer to viewer navigation keeps documents open', async () => {
     await openViewer();
+    await rest();
+    pdf.destroy.mockClear(); // the previous test may still be closing its documents
     renderPages(50);
     await go('#/view/2027/25', 25);
     renderPages(50);
@@ -324,34 +337,94 @@ describe('screens', () => {
 
   const rows = () => [...document.querySelectorAll('a.row')];
 
-  it('section lists 2021 pages before 2027', async () => {
-    location.hash = '#/tile/shtapik/70';
-    const { deps } = makeDeps();
-    render(<App deps={deps} />);
-    await screen.findByRole('heading', { name: 'Штапик · IVAPER 70' });
-    expect(rows().map(a => a.getAttribute('href'))).toEqual(['#/view/2021/11', '#/view/2021/12']);
-    cleanup();
-    location.hash = '#/tile/shtapik';
-    render(<App deps={makeDeps().deps} />);
-    // union of systems of both documents
-    expect((await screen.findByText('IVAPER 62')).getAttribute('href')).toBe('#/tile/shtapik/62');
-    expect(rows().map(a => a.textContent)).toEqual(['IVAPER 62', 'IVAPER 70']);
-  });
-
-  it('section row shows document badge', async () => {
+  it('a tile with one system opens its pages as one ribbon, 2027 first', async () => {
     const one = structuredClone(catalog);
     one.documents[1].pages[0].system = '70';
     location.hash = '#/tile/shtapik';
-    const { deps } = makeDeps({ current: { catalog: one, pdfs: {} } });
+    render(<App deps={makeDeps({ current: { catalog: one, pdfs: { '2021': new Blob(), '2027': new Blob() } } }).deps} />);
+    await waitFor(() => expect(viewer.props).not.toBeNull());
+    expect(viewer.props!.slots).toEqual([{ doc: '2027', pdfPage: 25 }, { doc: '2021', pdfPage: 11 }, { doc: '2021', pdfPage: 12 }]);
+    expect(pageOn()).toBe(25);
+    expect(document.querySelector('.row.page')).toBeNull();
+  });
+
+  it('a tile with several systems lists them, a system opens its ribbon', async () => {
+    location.hash = '#/tile/shtapik';
+    render(<App deps={makeDeps().deps} />);
+    expect((await screen.findByText('IVAPER 62')).getAttribute('href')).toBe('#/tile/shtapik/62');
+    expect(rows().map(a => a.textContent)).toEqual(['IVAPER 62', 'IVAPER 70']);
+    expect(viewer.props).toBeNull();
+    location.hash = '#/tile/shtapik/70';
+    await waitFor(() => expect(viewer.props?.slots).toEqual([{ doc: '2021', pdfPage: 11 }, { doc: '2021', pdfPage: 12 }]));
+  });
+
+  it('the address of a section ribbon follows the page and reopens there', async () => {
+    location.hash = '#/tile/shtapik/70';
+    await new Promise(r => setTimeout(r, 20)); // the hashchange of the opening would remount the viewer
+    render(<App deps={makeDeps().deps} />);
+    await waitFor(() => expect(pageOn()).toBe(11));
+    viewer.props!.onPageChange(1);
+    viewer.props!.onPageChange(2);
+    await waitFor(() => expect(location.hash).toBe('#/tile/shtapik/70?at=2021:12'));
+    cleanup();
+    viewer.props = null;
+    render(<App deps={makeDeps().deps} />);
+    await waitFor(() => expect(pageOn()).toBe(12));
+  });
+
+  /** Page 12 of 2021 shows only 3486, which 2027 has too: a duplicate left out of the catalog. */
+  const withDuplicate = () => {
+    const c = structuredClone(catalog);
+    c.articles[0].locations[0].alsoOn = [12];
+    return makeDeps({ current: { catalog: c, pdfs: { '2021': new Blob(), '2027': new Blob() } } });
+  };
+
+  it('the whole catalog leaves the duplicate out, its address opens the 2027 page', async () => {
+    location.hash = '#/view/2021/12';
+    render(<App deps={withDuplicate().deps} />);
+    await waitFor(() => expect(viewer.props).not.toBeNull());
+    expect(viewer.props!.slots.some(x => x.doc === '2021' && x.pdfPage === 12)).toBe(false);
+    expect(pageOn()).toBe(25);
+  });
+
+  it('a table of contents link to the duplicate goes to the 2027 page of its article', async () => {
+    location.hash = '#/view/2021/11';
+    render(<App deps={withDuplicate().deps} />);
+    await waitFor(() => expect(pageOn()).toBe(11));
+    viewer.props!.onLink!({ kind: 'goto', pdfPage: 12, rect: [0, 0, 0.1, 0.1] }, ix(11));
+    expect(location.hash).toBe('#/view/2027/25?via=link');
+  });
+
+  it('an article tapped on a section ribbon opens the whole catalog at its 2027 page', async () => {
+    location.hash = '#/tile/shtapik/70';
+    render(<App deps={makeDeps().deps} />);
+    await waitFor(() => expect(pageOn()).toBe(11));
+    viewer.props!.onLink!({ kind: 'article', articleId: '3486', rect: [0, 0, 0.1, 0.1] }, ix(11));
+    expect(location.hash).toBe('#/view/2027/25?hl=3486&via=link');
+    await waitFor(() => expect(pageOn()).toBe(25));
+    expect(viewer.props!.slots).toHaveLength(4);
+  });
+
+  it('a catalog update keeps the section ribbon on the page the reader scrolled to', async () => {
+    const { deps, catalogStore } = makeDeps();
+    location.hash = '#/tile/shtapik/70';
+    await rest(); // the hashchange of the opening would remount the viewer
     render(<App deps={deps} />);
-    await screen.findByRole('heading', { name: 'Штапик' });
-    expect(rows().map(a => [a.getAttribute('href'), a.querySelector('.badge')!.textContent])).toEqual([
-      ['#/view/2021/11', '2021'], ['#/view/2021/12', '2021'], ['#/view/2027/25', '2027'],
-    ]);
-    expect(rows().map(a => a.textContent)).toEqual([
-      '2.09 — Штапик2021', 'с. 12 — Штапик2021', 'стр. 33 — Штапик2027',
-    ]);
-    expect(rows().every(a => a.querySelector('.thumb'))).toBe(true);
+    await waitFor(() => expect(pageOn()).toBe(11));
+    viewer.props!.onPageChange(ix(12));
+    await waitFor(() => expect(viewer.mounts).toBeGreaterThan(0));
+    const mounts = viewer.mounts;
+    catalogStore.current.mockResolvedValue({ catalog: structuredClone(catalog), pdfs: { '2021': new Blob(), '2027': new Blob() } });
+    catalogStore.checkForUpdate.mockResolvedValue('updated');
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(viewer.mounts).toBe(mounts + 1));
+    expect(pageOn()).toBe(12);
+  });
+
+  it('a tile without pages says so', async () => {
+    location.hash = '#/tile/arhiv';
+    render(<App deps={makeDeps().deps} />);
+    expect(await screen.findByText('В этой версии каталога нет таких страниц')).toBeTruthy();
   });
 
   it('home shows toc link for 2021', async () => {
@@ -415,22 +488,23 @@ describe('screens', () => {
     expect(screen.getByText('старая').closest('a')!.getAttribute('href')).toBe('#/view/2027/26');
   });
 
-  it('viewer gets the page label, document tag and saves the document in targets', async () => {
+  it('viewer shows the path only and saves the document in targets', async () => {
     location.hash = '#/view/2021/11?hl=3486';
     viewer.props = null;
     const { deps, userStore } = makeDeps();
     render(<App deps={deps} />);
     await waitFor(() => expect(viewer.props).not.toBeNull());
     const p = viewer.props!;
-    expect([p.labelOf(11), p.labelOf(12), p.tag, p.pageCount]).toEqual(['2.09', 'с. 12', '2021', 2]);
+    expect(p.labelOf).toBeUndefined();
+    expect(p.slots).toEqual([{ doc: '2027', pdfPage: 25 }, { doc: '2027', pdfPage: 26 }, { doc: '2021', pdfPage: 11 }, { doc: '2021', pdfPage: 12 }]);
     expect(screen.getByTestId('path').textContent).toBe('IVAPER 70 › Штапик');
-    p.onPageChange(11);
+    p.onPageChange(ix(11));
     expect(userStore.pushRecent).toHaveBeenLastCalledWith(
       { source: 'catalog', doc: '2021', articleId: '3486', pdfPage: 11 }, '3486 Штапик обзорный',
     );
-    p.onPageChange(12);
+    p.onPageChange(ix(12));
     await waitFor(() => expect(userStore.pushRecent).toHaveBeenLastCalledWith(
-      { source: 'catalog', doc: '2021', printed: undefined, pdfPage: 12 }, 'с. 12',
+      { source: 'catalog', doc: '2021', printed: undefined, pdfPage: 12 }, 'Штапик · IVAPER 70',
     ));
   });
 
@@ -440,14 +514,14 @@ describe('screens', () => {
     await new Promise(r => setTimeout(r, 20)); // the hashchange of the opening would remount the viewer
     render(<App deps={deps} />);
     await waitFor(() => expect(viewer.props).not.toBeNull());
-    viewer.props!.onPageChange(11);
+    viewer.props!.onPageChange(ix(11));
     history.replaceState({ step: 3, fromLink: true }, '');
     const replaced = vi.spyOn(history, 'replaceState');
     const length = history.length;
     // a fling: the pages passed on the way are neither written to the address nor remembered
-    viewer.props!.onPageChange(12);
-    viewer.props!.onPageChange(11);
-    viewer.props!.onPageChange(12);
+    viewer.props!.onPageChange(ix(12));
+    viewer.props!.onPageChange(ix(11));
+    viewer.props!.onPageChange(ix(12));
     await waitFor(() => expect(location.hash).toBe('#/view/2021/12?via=link'));
     expect(replaced).toHaveBeenCalledTimes(1);
     expect(userStore.pushRecent).toHaveBeenCalledTimes(2);
@@ -462,8 +536,8 @@ describe('screens', () => {
     await new Promise(r => setTimeout(r, 20)); // the hashchange of the opening would remount the viewer
     render(<App deps={deps} />);
     await waitFor(() => expect(viewer.props).not.toBeNull());
-    viewer.props!.onPageChange(11);
-    viewer.props!.onPageChange(12);
+    viewer.props!.onPageChange(ix(11));
+    viewer.props!.onPageChange(ix(12));
     location.hash = '#/bookmarks';
     await new Promise(r => setTimeout(r, 650));
     expect(location.hash).toBe('#/bookmarks');
@@ -480,59 +554,63 @@ describe('screens', () => {
 
   it('tapping article link pushes current page and navigates with via=link', async () => {
     await open('#/view/2021/12');
-    expect(viewer.props!.linksOf!(12)).toEqual([]);
-    viewer.props!.onLink!({ ...link, rect: [...link.rect] }, 12);
-    expect(location.hash).toBe('#/view/2021/11?hl=3486&via=link');
+    expect(viewer.props!.linksOf!(ix(12))).toEqual([]);
+    viewer.props!.onLink!({ ...link, rect: [...link.rect] }, ix(12));
+    // the article is in 2027 too: the catalog shows it there
+    expect(location.hash).toBe('#/view/2027/25?hl=3486&via=link');
     expect(stored()).toEqual([{ doc: '2021', pdfPage: 12 }]);
-    const button = await screen.findByText('‹ Вернуться к с. 12');
-    await waitFor(() => expect(viewer.props!.initialPage).toBe(11));
+    const button = await screen.findByText('‹ Вернуться: Штапик · IVAPER 70');
+    await waitFor(() => expect(pageOn()).toBe(25));
     fireEvent.click(button);
     await waitFor(() => expect(location.hash).toBe('#/view/2021/12'));
-    await waitFor(() => expect(viewer.props!.initialPage).toBe(12));
+    await waitFor(() => expect(pageOn()).toBe(12));
     expect(stored()).toEqual([]);
     expect(screen.queryByText(/Вернуться/)).toBeNull();
   });
 
   it('returns to the page where the link was tapped after swiping', async () => {
     await open('#/view/2021/11');
-    viewer.props!.onPageChange(12);
-    viewer.props!.onLink!({ kind: 'goto', pdfPage: 11, rect: [0, 0, 0.1, 0.1] }, 12);
+    viewer.props!.onPageChange(ix(12));
+    viewer.props!.onLink!({ kind: 'goto', pdfPage: 11, rect: [0, 0, 0.1, 0.1] }, ix(12));
     expect(location.hash).toBe('#/view/2021/11?via=link');
     expect(stored()).toEqual([{ doc: '2021', pdfPage: 12 }]);
-    expect(await screen.findByText('‹ Вернуться к с. 12')).toBeTruthy();
-    await waitFor(() => expect(viewer.props!.initialPage).toBe(11));
+    expect(await screen.findByText('‹ Вернуться: Штапик · IVAPER 70')).toBeTruthy();
+    await waitFor(() => expect(pageOn()).toBe(11));
   });
 
   it('a link on a page below the middle one returns to that page', async () => {
     await open('#/view/2021/11');
-    viewer.props!.onPageChange(11);
-    viewer.props!.onLink!({ kind: 'goto', pdfPage: 11, rect: [0, 0, 0.1, 0.1] }, 12);
+    viewer.props!.onPageChange(ix(11));
+    viewer.props!.onLink!({ kind: 'goto', pdfPage: 11, rect: [0, 0, 0.1, 0.1] }, ix(12));
     expect(stored()).toEqual([{ doc: '2021', pdfPage: 12 }]);
-    fireEvent.click(await screen.findByText('‹ Вернуться к с. 12'));
+    fireEvent.click(await screen.findByText('‹ Вернуться: Штапик · IVAPER 70'));
     await waitFor(() => expect(location.hash).toBe('#/view/2021/12'));
   });
 
-  it('return label names the other document', async () => {
+  it('return button names the section it returns to', async () => {
     sessionStorage.setItem('returnStack', JSON.stringify([{ doc: '2021', pdfPage: 11 }]));
     await open('#/view/2027/25?via=link');
-    expect(screen.getByText('‹ Вернуться к 2.09 (2021)')).toBeTruthy();
+    expect(screen.getByText('‹ Вернуться: Штапик · IVAPER 70')).toBeTruthy();
+    expect(screen.queryByText(/2\.09|2021/)).toBeNull();
   });
 
   it('return button and system back walk a 3-step chain', async () => {
     const goto = (pdfPage: number) =>
-      viewer.props!.onLink!({ kind: 'goto', pdfPage, rect: [0, 0, 0.1, 0.1] }, viewer.props!.initialPage);
-    const onPage = (n: number) => waitFor(() => expect(viewer.props!.initialPage).toBe(n));
+      viewer.props!.onLink!({ kind: 'goto', pdfPage, rect: [0, 0, 0.1, 0.1] }, ix(pageOn()!));
+    const onPage = (n: number) => waitFor(() => expect(pageOn()).toBe(n));
     await open('#/view/2021/11');
     goto(12);
-    await screen.findByText('‹ Вернуться к 2.09');
+    await screen.findByText('‹ Вернуться: Штапик · IVAPER 70');
     await onPage(12);
-    goto(13);
-    const button = await screen.findByText('‹ Вернуться к с. 12');
-    await onPage(13);
+    goto(11);
+    await onPage(11);
+    expect(stored()).toEqual([{ doc: '2021', pdfPage: 11 }, { doc: '2021', pdfPage: 12 }]);
+    const button = await screen.findByText('‹ Вернуться: Штапик · IVAPER 70');
     fireEvent.click(button);
-    expect(await screen.findByText('‹ Вернуться к 2.09')).toBeTruthy();
+    expect(await screen.findByText('‹ Вернуться: Штапик · IVAPER 70')).toBeTruthy();
     await onPage(12);
     expect(location.hash).toBe('#/view/2021/12');
+    expect(stored()).toEqual([{ doc: '2021', pdfPage: 11 }]);
     history.back(); // the system "Back"
     await waitFor(() => expect(screen.queryByText(/Вернуться/)).toBeNull());
     await onPage(11);
@@ -543,13 +621,13 @@ describe('screens', () => {
   it('return without an app history entry replaces the URL', async () => {
     sessionStorage.setItem('returnStack', JSON.stringify([{ doc: '2021', pdfPage: 11 }]));
     await open('#/view/2027/25?via=link');
-    fireEvent.click(screen.getByText('‹ Вернуться к 2.09 (2021)'));
+    fireEvent.click(screen.getByText('‹ Вернуться: Штапик · IVAPER 70'));
     await waitFor(() => expect(location.hash).toBe('#/view/2021/11?via=back'));
     expect(stored()).toEqual([]);
   });
 
   const rowAt = async (href: string) => {
-    await screen.findByRole('heading', { name: 'Штапик · IVAPER 70' });
+    await screen.findByText('Штапик 2.09');
     return document.querySelector<HTMLAnchorElement>(`a.row[href="${href}"]`)!;
   };
   const press = (el: Element, type: string, x = 0, y = 0) =>
@@ -560,15 +638,23 @@ describe('screens', () => {
     await act(() => { vi.advanceTimersByTime(500); });
     vi.useRealTimers();
   };
+  /** Rows of pages with thumbnails: the bookmarks of page 2.09 (2021) and page 33 (2027). */
+  const withMarks = (made = withThumbs()) => {
+    made.userStore.listBookmarks.mockResolvedValue([
+      { id: 'a', title: 'Штапик 2.09', at: 2, target: { source: 'catalog', doc: '2021', printed: '2.09', pdfPage: 11 } },
+      { id: 'b', title: 'Штапик 33', at: 1, target: { source: 'catalog', doc: '2027', printed: '33', pdfPage: 25 } },
+    ] as never);
+    return made;
+  };
   const openSection = async () => {
-    location.hash = '#/tile/shtapik/70';
+    location.hash = '#/bookmarks';
     // jsdom reports the navigation later (browsers do it at once): let it pass before the app listens
     await new Promise(r => setTimeout(r, 20));
-    render(<App deps={withThumbs().deps} />);
+    render(<App deps={withMarks().deps} />);
     return rowAt('#/view/2021/11');
   };
 
-  it('section row shows placeholder then image', async () => {
+  it('a row shows placeholder then image', async () => {
     const { service, draw } = fakeThumbs();
     const row = await openSection();
     const thumb = row.querySelector('.thumb')!;
@@ -593,7 +679,7 @@ describe('screens', () => {
     await waitFor(() => expect(seen).toHaveLength(2));
     expect(service.want).not.toHaveBeenCalled();
     report(seen.map(target => ({ target, isIntersecting: true })));
-    expect(service.want.mock.calls).toEqual([['2021', 12, true], ['2021', 11, true]]);
+    expect(service.want.mock.calls).toEqual([['2027', 25, true], ['2021', 11, true]]);
   });
 
   it('long press opens preview, tap opens page', async () => {
@@ -605,14 +691,14 @@ describe('screens', () => {
     expect(paused(service)).toBe(true);
     expect(fireEvent.click(row)).toBe(false); // the click of the same press is swallowed
     fireEvent.click(page); // a stray click without a new press does nothing
-    expect(location.hash).toBe('#/tile/shtapik/70');
+    expect(location.hash).toBe('#/bookmarks');
     await press(page, 'pointerdown');
     fireEvent.click(page);
     await waitFor(() => expect(location.hash).toBe('#/view/2021/11'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    await waitFor(() => expect(viewer.props?.initialPage).toBe(11));
-    // the viewer takes the document the preview has opened
-    expect(pdf.load).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(pageOn()).toBe(11));
+    // the viewer takes the document the preview has opened, and opens the other one of the catalog
+    expect(pdf.load).toHaveBeenCalledTimes(2);
     expect(pdf.destroy).not.toHaveBeenCalled();
   });
 
@@ -623,7 +709,7 @@ describe('screens', () => {
     for (const [hash, page] of [['#/view/2021/11', 11], ['#/view/2027/25', 25], ['#/view/2021/12', 12]] as const) {
       viewer.props = null;
       location.hash = hash;
-      await waitFor(() => expect(viewer.props?.initialPage).toBe(page));
+      await waitFor(() => expect(pageOn()).toBe(page));
     }
     expect(pdf.load).toHaveBeenCalledTimes(2);
     expect(pdf.destroy).not.toHaveBeenCalled();
@@ -635,12 +721,12 @@ describe('screens', () => {
     const { deps, catalogStore } = makeDeps();
     location.hash = '#/view/2021/11';
     render(<App deps={deps} />);
-    await waitFor(() => expect(viewer.props?.initialPage).toBe(11));
+    await waitFor(() => expect(pageOn()).toBe(11));
     catalogStore.current.mockResolvedValue({ catalog, pdfs: { '2021': new Blob(), '2027': new Blob() } });
     catalogStore.checkForUpdate.mockResolvedValue('updated');
     window.dispatchEvent(new Event('online'));
-    await waitFor(() => expect(pdf.load).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(pdf.load).toHaveBeenCalledTimes(4)); // both documents, then both new ones
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(2));
   });
 
   it('a catalog update keeps the page the reader scrolled to', async () => {
@@ -648,18 +734,18 @@ describe('screens', () => {
     location.hash = '#/view/2021/11';
     await rest(); // the hashchange of the opening would remount the viewer
     const app = render(<App deps={deps} />);
-    await waitFor(() => expect(viewer.props?.initialPage).toBe(11));
-    viewer.props!.onPageChange(12);
+    await waitFor(() => expect(pageOn()).toBe(11));
+    viewer.props!.onPageChange(ix(12));
     await waitFor(() => expect(viewer.mounts).toBeGreaterThan(0)); // effects run after the paint
     const mounts = viewer.mounts;
     catalogStore.current.mockResolvedValue({ catalog, pdfs: { '2021': new Blob(), '2027': new Blob() } });
     catalogStore.checkForUpdate.mockResolvedValue('updated');
     window.dispatchEvent(new Event('online'));
     await waitFor(() => expect(viewer.mounts).toBe(mounts + 1));
-    expect(viewer.props!.initialPage).toBe(12);
-    // the replaced and the new document are closed here, not during the next test
+    expect(pageOn()).toBe(12);
+    // the replaced and the new documents are closed here, not during the next test
     app.unmount();
-    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(pdf.destroy).toHaveBeenCalledTimes(4));
   });
 
   it('preview closes by a tap outside and by the system Back', async () => {
@@ -677,7 +763,7 @@ describe('screens', () => {
       }
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       await waitFor(() => expect(history.state?.preview).toBeUndefined()); // the extra entry is gone
-      expect(location.hash).toBe('#/tile/shtapik/70');
+      expect(location.hash).toBe('#/bookmarks');
       // effect cleanups run after the next paint
       await waitFor(() => expect(paused(service)).toBe(false));
     }
@@ -688,62 +774,45 @@ describe('screens', () => {
   it('numbers history entries from home and «‹ Главная» walks back over them', async () => {
     fakeThumbs();
     const go = vi.spyOn(history, 'go').mockImplementation(() => {});
-    render(<App deps={withThumbs().deps} />);
+    render(<App deps={withMarks().deps} />);
     await waitFor(() => expect(history.state).toEqual({ step: 0 }));
-    location.hash = '#/tile/shtapik/70';
+    location.hash = '#/bookmarks';
     await waitFor(() => expect(history.state).toEqual({ step: 1, prev: '#/' }));
     const row = await rowAt('#/view/2021/11');
     await rest(); // jsdom reports the navigation later: its popstate would close the preview
 
     await hold(row);
-    expect(history.state).toEqual({ preview: true, prev: '#/tile/shtapik/70', step: 2 });
+    expect(history.state).toEqual({ preview: true, prev: '#/bookmarks', step: 2 });
     const page = await screen.findByTestId('pdf-page');
     await press(page, 'pointerdown');
     fireEvent.click(page); // replaces the preview entry
-    await waitFor(() => expect(viewer.props?.initialPage).toBe(11));
-    expect(history.state).toEqual({ prev: '#/tile/shtapik/70', step: 2 });
+    await waitFor(() => expect(pageOn()).toBe(11));
+    expect(history.state).toEqual({ prev: '#/bookmarks', step: 2 });
 
-    viewer.props!.onLink!({ kind: 'goto', pdfPage: 12, rect: [0, 0, 0.1, 0.1] }, 11);
+    viewer.props!.onLink!({ kind: 'goto', pdfPage: 12, rect: [0, 0, 0.1, 0.1] }, ix(11));
     expect(history.state).toEqual({ fromLink: true, step: 3 });
-    await screen.findByText('‹ Вернуться к 2.09');
+    await screen.findByText('‹ Вернуться: Штапик · IVAPER 70');
 
     expect(fireEvent.click(screen.getByLabelText('На главный экран'))).toBe(false);
     expect(go.mock.calls).toEqual([[-3]]);
     go.mockRestore();
   });
 
-  it('the path above a page goes one level up: back to the list right behind, else opens it', async () => {
-    fakeThumbs();
-    render(<App deps={withThumbs().deps} />);
+  it('the path above a page opens the ribbon of its section and the list of systems', async () => {
+    render(<App deps={makeDeps().deps} />);
     await waitFor(() => expect(history.state).toEqual({ step: 0 }));
     location.hash = '#/tile/shtapik/70';
-    for (const how of ['tap', 'preview'] as const) {
-      const row = await rowAt('#/view/2021/11');
-      await rest(); // jsdom reports the navigation later: its popstate would close the preview
-      if (how === 'tap') {
-        await press(row, 'pointerdown');
-        await press(row, 'pointerup');
-        fireEvent.click(row);
-      } else {
-        await hold(row);
-        const page = await screen.findByTestId('pdf-page');
-        await press(page, 'pointerdown');
-        fireEvent.click(page);
-      }
-      await waitFor(() => expect(location.hash).toBe('#/view/2021/11'));
-      const system = await screen.findByRole('link', { name: 'IVAPER 70' });
-      expect(system.getAttribute('href')).toBe('#/tile/shtapik/70');
-      const back = vi.spyOn(history, 'back').mockImplementation(() => {});
-      expect(fireEvent.click(system)).toBe(false);
-      expect(back).toHaveBeenCalledTimes(1);
-      expect(location.hash).toBe('#/view/2021/11');
-      back.mockRestore();
-      if (how === 'tap') {
-        history.back();
-        await waitFor(() => expect(location.hash).toBe('#/tile/shtapik/70'));
-      }
-    }
-    // the section list is not the entry right behind: it opens as a new one
+    await waitFor(() => expect(pageOn()).toBe(11));
+    await rest();
+    // a link on the ribbon opens the whole catalog
+    viewer.props!.onLink!({ kind: 'goto', pdfPage: 12, rect: [0, 0, 0.1, 0.1] }, ix(11));
+    await waitFor(() => expect(location.hash).toBe('#/view/2021/12?via=link'));
+    await waitFor(() => expect(pageOn()).toBe(12));
+    const system = await screen.findByRole('link', { name: 'IVAPER 70' });
+    expect(system.getAttribute('href')).toBe('#/tile/shtapik/70');
+    expect(fireEvent.click(system)).toBe(false);
+    await waitFor(() => expect(location.hash).toBe('#/tile/shtapik/70'));
+    await waitFor(() => expect(pageOn()).toBe(11));
     fireEvent.click(screen.getByRole('link', { name: 'Штапик' }));
     await waitFor(() => expect(location.hash).toBe('#/tile/shtapik'));
   });
@@ -775,7 +844,7 @@ describe('screens', () => {
     sessionStorage.setItem('returnStack', JSON.stringify([{ doc: '2021', pdfPage: 11 }]));
     await open('#/view/2027/25?via=link');
     expect(history.state).toBeFalsy();
-    fireEvent.click(screen.getByText('‹ Вернуться к 2.09 (2021)'));
+    fireEvent.click(screen.getByText('‹ Вернуться: Штапик · IVAPER 70'));
     await waitFor(() => expect(location.hash).toBe('#/view/2021/11?via=back'));
     expect(history.state).toBeFalsy(); // still unnumbered
     fireEvent.click(screen.getByLabelText('На главный экран'));
@@ -862,7 +931,7 @@ describe('screens', () => {
     await waitFor(() => expect(viewer.props).not.toBeNull());
     await waitFor(() => expect(paused(service)).toBe(true));
     location.hash = '#/view/2021/12'; // the next viewer keeps it paused
-    await waitFor(() => expect(viewer.props!.initialPage).toBe(12));
+    await waitFor(() => expect(pageOn()).toBe(12));
     await waitFor(() => expect(paused(service)).toBe(true));
     location.hash = '#/';
     await waitFor(() => expect(paused(service)).toBe(false));

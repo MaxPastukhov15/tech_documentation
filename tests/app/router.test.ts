@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
-import { goHome, goUp, parseHash, prevOf, stepOf, viewHref, withPrev, withStep } from '../../src/app/router';
+import { goHome, goUp, parseHash, prevOf, stepOf, tileHref, viewHref, withPrev, withStep } from '../../src/app/router';
 
 describe('router', () => {
   it('parses legacy catalog view hash', () => {
@@ -17,6 +17,14 @@ describe('router', () => {
     expect(viewHref('2021', 9)).toBe('#/view/2021/9');
     const href = viewHref('2027', 3, { hl: '3005 EURO', via: 'link' });
     expect(parseHash(href)).toEqual({ name: 'view', doc: '2027', pdfPage: 3, hl: '3005 EURO', via: 'link' });
+  });
+  it('a section ribbon keeps the page it is at', () => {
+    expect(parseHash('#/tile/ramy/70?at=2021:11')).toEqual({ name: 'tile', tileId: 'ramy', system: '70', at: { doc: '2021', pdfPage: 11 } });
+    expect(parseHash('#/tile/ramy')).toEqual({ name: 'tile', tileId: 'ramy', system: undefined });
+    expect(parseHash('#/tile/ramy?at=bad')).toEqual({ name: 'tile', tileId: 'ramy', system: undefined });
+    expect(tileHref('ramy', '70', { doc: '2021', pdfPage: 11 })).toBe('#/tile/ramy/70?at=2021:11');
+    expect(tileHref('ramy')).toBe('#/tile/ramy');
+    expect(parseHash(tileHref('laminaciya', undefined, { doc: '2021', pdfPage: 3 }))).toMatchObject({ system: undefined, at: { doc: '2021', pdfPage: 3 } });
   });
   it('own files and bad pages', () => {
     expect(parseHash('#/view/own/abc/2')).toEqual({ name: 'viewOwn', fileId: 'abc', pdfPage: 2 });

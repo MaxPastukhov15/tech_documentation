@@ -1,42 +1,39 @@
 import type { CatalogData } from '../../parser/types';
 import { TILES } from '../../parser/sections';
-import { viewHref } from '../router';
-import { pageLabel } from '../labels';
-import { Thumb, usePauseWhileScrolling } from '../thumbs/Thumb';
-import { PreviewLink } from '../preview/PreviewOverlay';
+import { sectionOf, systemsOf } from '../book';
+import { tileHref, type Place } from '../router';
+import type { PdfCache } from '../pdfCache';
+import type { UserStore } from '../userStore';
+import { CatalogView } from './View';
 
-interface Props { catalog: CatalogData; tileId: string; system?: string }
+interface Props {
+  catalog: CatalogData; pdfs: Record<string, Blob>; pdfCache: PdfCache; user: UserStore;
+  tileId: string; system?: string; at?: Place;
+}
 
 const sysLabel = (s: string) => (s === 'all' ? 'Все системы' : `IVAPER ${s}`);
 
-export function Section({ catalog, tileId, system }: Props) {
-  usePauseWhileScrolling();
+/** A section: its systems to choose from when there are several, else its pages as one ribbon. */
+export function Section({ catalog, pdfs, pdfCache, user, tileId, system, at }: Props) {
   const title = TILES.find(t => t.id === tileId)?.label ?? 'Раздел';
-  // documents in their order, pages of each in page order
-  const all = catalog.documents.flatMap(doc => doc.pages
-    .filter(p => p.tiles.some(t => t === tileId))
-    .map(page => ({ doc, page })));
-  // sorted: '62' … '82', then 'all'
-  const systems = [...new Set(all.map(x => x.page.system).filter((s): s is NonNullable<typeof s> => s !== null))].sort();
-  const showSystems = !system && systems.length > 1;
-  const pages = system ? all.filter(x => x.page.system === system) : all;
-
+  const systems = systemsOf(catalog, tileId);
+  const slots = sectionOf(catalog, tileId, system);
+  if (slots.length === 0) {
+    return <div class="screen"><h1>{title}</h1><p class="note">В этой версии каталога нет таких страниц</p></div>;
+  }
+  if (!system && systems.length > 1) {
+    return (
+      <div class="screen">
+        <h1>{title}</h1>
+        {systems.map(s => <a class="row" key={s} href={tileHref(tileId, s)}>{sysLabel(s)}</a>)}
+      </div>
+    );
+  }
+  const opened = at && slots.some(s => s.doc === at.doc && s.pdfPage === at.pdfPage) ? at : slots[0];
   return (
-    <div class="screen">
-      <h1>{title}{system ? ` · ${sysLabel(system)}` : ''}</h1>
-      {all.length === 0 && <p class="note">В этой версии каталога нет таких страниц</p>}
-      {showSystems
-        ? systems.map(s => <a class="row" key={s} href={`#/tile/${tileId}/${s}`}>{sysLabel(s)}</a>)
-        : pages.map(({ doc, page }) => (
-          <PreviewLink
-            class="row page" key={`${doc.id}:${page.pdfPage}`}
-            doc={doc.id} pdfPage={page.pdfPage} href={viewHref(doc.id, page.pdfPage)}
-          >
-            <Thumb doc={doc.id} pdfPage={page.pdfPage} label={pageLabel(doc, page.pdfPage)} />
-            <span>{pageLabel(doc, page.pdfPage)} — {page.section ?? title}</span>
-            <b class="badge">{doc.id}</b>
-          </PreviewLink>
-        ))}
-    </div>
+    <CatalogView
+      catalog={catalog} pdfs={pdfs} pdfCache={pdfCache} user={user}
+      slots={slots} at={opened} href={s => tileHref(tileId, system, s)}
+    />
   );
 }

@@ -1,11 +1,14 @@
 import { LEGACY_DOC } from './labels';
 
+/** A page of one of the documents. */
+export interface Place { doc: string; pdfPage: number }
+
 /** `via` tells how the page was reached: by tapping a link on a page or by going back. */
 export type Via = 'link' | 'back';
 
 export type Route =
   | { name: 'home' }
-  | { name: 'tile'; tileId: string; system?: string }
+  | { name: 'tile'; tileId: string; system?: string; at?: Place }
   | { name: 'view'; doc: string; pdfPage: number; hl?: string; via?: Via }
   | { name: 'viewOwn'; fileId: string; pdfPage: number }
   | { name: 'bookmarks' }
@@ -25,7 +28,13 @@ export function parseHash(hash: string): Route {
   };
   switch (seg[0]) {
     case 'tile':
-      if (seg[1]) return { name: 'tile', tileId: seg[1], system: seg[2] };
+      if (seg[1]) {
+        const m = /^([^:]+):(\d+)$/.exec(query.get('at') ?? '');
+        const p = m ? num(m[2]) : null;
+        return m && p
+          ? { name: 'tile', tileId: seg[1], system: seg[2], at: { doc: m[1], pdfPage: p } }
+          : { name: 'tile', tileId: seg[1], system: seg[2] };
+      }
       break;
     case 'view': {
       if (seg[1] === 'own') {
@@ -60,6 +69,11 @@ export function viewHref(doc: string, pdfPage: number, opts: { hl?: string; via?
     opts.via ? `via=${opts.via}` : '',
   ].filter(Boolean).join('&');
   return `#/view/${encodeURIComponent(doc)}/${pdfPage}` + (query ? `?${query}` : '');
+}
+/** The ribbon of a section (of one system), at a page of it. */
+export function tileHref(tileId: string, system?: string, at?: Place): string {
+  return `#/tile/${encodeURIComponent(tileId)}${system ? `/${encodeURIComponent(system)}` : ''}`
+    + (at ? `?at=${encodeURIComponent(at.doc)}:${at.pdfPage}` : '');
 }
 export const viewOwnHref = (fileId: string, pdfPage: number) =>
   `#/view/own/${encodeURIComponent(fileId)}/${pdfPage}`;

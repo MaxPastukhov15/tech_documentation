@@ -10,7 +10,8 @@ import { createPdfCache } from './pdfCache';
 import { watchVisibility } from './visibility';
 import { holdThumbs, ThumbContext } from './thumbs/Thumb';
 import type { OwnPageText } from './search';
-import { goHome, parseHash, stepOf, withPrev, withStep, type Route } from './router';
+import { goHome, parseHash, stepOf, viewHref, withPrev, withStep, type Route } from './router';
+import { bookOf, slotFor } from './book';
 import { Home } from './screens/Home';
 import { Section } from './screens/Section';
 import { Bookmarks } from './screens/Bookmarks';
@@ -97,7 +98,7 @@ export function App({ deps }: { deps: AppDeps }) {
   useEffect(() => watchVisibility(() => {}, pdfCache.releaseAll), []);
   const wasViewing = useRef(false);
   useEffect(() => {
-    const viewing = route.name === 'view' || route.name === 'viewOwn';
+    const viewing = route.name === 'view' || route.name === 'viewOwn' || route.name === 'tile';
     // runs after the viewer is gone, so nothing asks for the document again
     if (wasViewing.current && !viewing) pdfCache.releaseHeavy(KEEP_PDF_RENDERS);
     wasViewing.current = viewing;
@@ -215,15 +216,24 @@ export function App({ deps }: { deps: AppDeps }) {
       );
     }
     switch (route.name) {
-      case 'tile': return <Section catalog={cat} tileId={route.tileId} system={route.system} />;
+      case 'tile':
+        return (
+          <Section
+            key={nav}
+            catalog={cat} pdfs={data.pdfs} pdfCache={pdfCache} user={user}
+            tileId={route.tileId} system={route.system} at={route.at}
+          />
+        );
       case 'all': return <AllTree catalog={cat} />;
       case 'bookmarks': return <Bookmarks catalog={cat} user={user} />;
       case 'view':
         return (
           <CatalogView
             key={nav}
-            catalog={cat} pdfs={data.pdfs} pdfCache={pdfCache} doc={route.doc} pdfPage={route.pdfPage}
-            hl={route.hl} via={route.via} user={user}
+            catalog={cat} pdfs={data.pdfs} pdfCache={pdfCache} user={user}
+            slots={bookOf(cat)} at={slotFor(cat, route.doc, route.pdfPage)}
+            href={s => viewHref(s.doc, s.pdfPage)}
+            hl={route.hl} via={route.via}
           />
         );
       default: return <Home catalog={cat} loadOwnText={deps.loadOwnText} />;
