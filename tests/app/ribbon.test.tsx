@@ -5,12 +5,14 @@ import type { PDFDocumentProxy } from '../../src/app/pdf';
 import { visiblePages, currentPage, offsets } from '../../src/app/viewer/ribbon';
 
 const highlighted = vi.hoisted(() => ({ el: null as unknown as HTMLElement }));
+const drawing = vi.hoisted(() => ({ held: false }));
 vi.mock('../../src/app/viewer/PdfPage', async () => {
   const { useEffect } = await import('preact/hooks');
   return {
     PdfPage: (p: import('../../src/app/viewer/PdfPage').PdfPageProps) => {
       // what the real one does once its text layer is there
       useEffect(() => { if (p.highlight) p.onFound?.(highlighted.el); }, [p.doc]);
+      useEffect(() => { if (!drawing.held) p.onDrawn?.(); }, [p.doc]);
       return <div data-testid="pdf-page" data-page={p.pdfPage} />;
     },
   };
@@ -31,7 +33,7 @@ beforeAll(() => {
 afterAll(() => {
   for (const k of ['clientWidth', 'clientHeight', 'scrollTop', 'scrollLeft']) delete (HTMLElement.prototype as never)[k];
 });
-beforeEach(() => { highlighted.el = document.createElement('span'); highlighted.el.scrollIntoView = vi.fn(); });
+beforeEach(() => { drawing.held = false; highlighted.el = document.createElement('span'); highlighted.el.scrollIntoView = vi.fn(); });
 afterEach(cleanup);
 
 const GAP = 8;
@@ -83,6 +85,15 @@ describe('ribbon', () => {
     expect(mounted()).toEqual([49, 50, 51]);
   });
 
+  it('draws the neighbours only after the page being opened', async () => {
+    drawing.held = true;
+    await open({ initialPage: 30 });
+    await act(() => new Promise<void>(r => setTimeout(r, 20)));
+    expect(mounted()).toEqual([30]);
+    await scrollTo(29 * STEP + 40); // the reader does not wait
+    await waitFor(() => expect(mounted()).toEqual([29, 30, 31, 32]));
+  });
+
   it('a fast fling draws only where it stops', async () => {
     let now = 1000;
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
@@ -91,6 +102,11 @@ describe('ribbon', () => {
     const first = mounted();
     for (let i = 2; i <= 10; i++) { now += 16; await scrollTo(i * 300); } // about 19 000 px/s
     expect(mounted()).toEqual(first);
+    // a busy page: the ribbon has moved on, but its scroll event is not here yet — that is no pause
+    body().scrollTop = 3600;
+    await act(() => new Promise<void>(r => setTimeout(r, 200)));
+    expect(mounted()).toEqual(first);
+    await scrollTo(3000);
     await waitFor(() => expect(mounted()).toContain(cur()));
     expect(cur()).toBe(7);
     now += 1000;

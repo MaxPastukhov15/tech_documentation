@@ -12,13 +12,15 @@ export interface PdfPageProps {
   highlight?: string[];
   /** Given the first highlighted place instead of it being scrolled to here. */
   onFound?: (el: Element) => void;
+  /** The page is on screen with its text, or could not be drawn. */
+  onDrawn?: () => void;
   links?: PageLink[];
   onLink?: (l: PageLink) => void;
   /** Off for a picture-only view: no selectable text, no highlight. */
   textLayer?: boolean;
 }
 
-export function PdfPage({ doc, pdfPage, scale, highlight, onFound, links, onLink, textLayer: withText = true }: PdfPageProps) {
+export function PdfPage({ doc, pdfPage, scale, highlight, onFound, onDrawn, links, onLink, textLayer: withText = true }: PdfPageProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const textBox = useRef<HTMLDivElement>(null);
@@ -52,9 +54,11 @@ export function PdfPage({ doc, pdfPage, scale, highlight, onFound, links, onLink
       try {
         await renderTask.promise;
       } catch {
-        return; // cancelled
+        if (!cancelled) onDrawn?.();
+        return;
       }
-      if (cancelled || !withText) return;
+      if (cancelled) return;
+      if (!withText) { onDrawn?.(); return; }
       const tb = textBox.current!;
       tb.textContent = ''; // replaceChildren() is Chrome 86+
       tb.style.setProperty('--total-scale-factor', String(scale / dpr));
@@ -69,9 +73,12 @@ export function PdfPage({ doc, pdfPage, scale, highlight, onFound, links, onLink
       try {
         await tl.render();
       } catch {
+        if (!cancelled) onDrawn?.();
         return;
       }
-      if (cancelled || !highlight || highlight.length === 0) return;
+      if (cancelled) return;
+      onDrawn?.();
+      if (!highlight || highlight.length === 0) return;
       let first: Element | null = null;
       tb.querySelectorAll('span').forEach((s) => {
         const t = s.textContent || '';

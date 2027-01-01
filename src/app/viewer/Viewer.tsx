@@ -41,6 +41,8 @@ export function Viewer(props: ViewerProps) {
   const [initial] = useState(() => Math.min(Math.max(1, props.initialPage), pageCount));
   const [current, setCurrent] = useState(initial);
   const [pages, setPages] = useState([initial]); // those that are drawn
+  // the page being opened is drawn first, on its own: its neighbours would only slow it down
+  const [alone, setAlone] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [view, setView] = useState({ w: 360, h: 640 });
   const [sizes, setSizes] = useState(() => new Map<number, [number, number]>());
@@ -99,6 +101,7 @@ export function Viewer(props: ViewerProps) {
     if (Math.abs(y - ownTop.current) < 1) return;
     ownTop.current = -1;
     highlighted.current = true; // the reader has moved on
+    setAlone(false);
     a.page = pageAt(tops, y);
     a.frac = (y - tops[a.page - 1]) / heights[a.page - 1];
     a.y = 0;
@@ -108,8 +111,14 @@ export function Viewer(props: ViewerProps) {
     moved.current = { top: y, at: now };
     clearTimeout(later.current);
     later.current = undefined;
-    if (fling) later.current = window.setTimeout(() => draw(el.scrollTop), FLING_PAUSE_MS);
+    if (fling) later.current = window.setTimeout(drawWhenStill, FLING_PAUSE_MS, y);
     else draw(y);
+  };
+  // on a busy page the timer may come before the next scroll event: look where the ribbon really is
+  const drawWhenStill = (seen: number) => {
+    const y = body.current?.scrollTop ?? seen;
+    if (Math.abs(y - seen) < 1) draw(y);
+    else later.current = window.setTimeout(drawWhenStill, FLING_PAUSE_MS, y);
   };
   useEffect(() => () => clearTimeout(later.current), []);
 
@@ -239,6 +248,7 @@ export function Viewer(props: ViewerProps) {
     highlighted.current = true;
     zoomRef.current = z;
     setZoom(z);
+    setAlone(false);
   };
   // the click that follows a drag or a pinch is not a tap
   const follow = (l: PageLink) => {
@@ -246,7 +256,7 @@ export function Viewer(props: ViewerProps) {
   };
   const label = labelOf(current);
   const path = header ? `${header} › ${label}` : label;
-  const drawn = new Set(ready ? pages : []);
+  const drawn = new Set(!ready ? [] : alone ? pages.filter(p => p === initial) : pages);
 
   return (
     <div class="viewer">
@@ -276,6 +286,7 @@ export function Viewer(props: ViewerProps) {
                 {drawn.has(p) && sizes.has(p) && (
                   <PdfPage doc={doc} pdfPage={p} scale={layout.scales[i]}
                     highlight={p === initial ? highlight : undefined} onFound={onFound}
+                    onDrawn={p === initial ? () => setAlone(false) : undefined}
                     links={props.linksOf?.(p)} onLink={follow} />
                 )}
               </div>
