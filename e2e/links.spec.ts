@@ -8,12 +8,21 @@ test('each link centre hits its own button', async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto('/');
   await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
-  // the 2021 table of contents and the pages with the most links of every document
+  // the 2021 table of contents and the pages with the most links of every document, of those in the catalog
   const pages = await page.evaluate(async () => {
     const manifest = await (await fetch('./data/manifest.json')).json();
     const catalog = await (await fetch(`./data/${manifest.catalogFile}`)).json();
+    type Loc = { doc: string; pdfPage: number; alsoOn: number[] };
+    const articles: { locations: Loc[] }[] = catalog.articles;
+    // a page of 2021 whose articles are all in 2027 too is left out of the catalog (src/app/book.ts)
+    const duplicate = (doc: string, p: number) => {
+      if (doc === '2027') return false;
+      const on = articles.filter(a => a.locations.some(l => l.doc === doc && (l.pdfPage === p || l.alsoOn.includes(p))));
+      return on.length > 0 && on.every(a => a.locations.some(l => l.doc === '2027'));
+    };
     return catalog.documents.flatMap((d: { id: string; tocPdfPage?: number; links: Record<string, unknown[]> }) => {
-      const dense = Object.entries(d.links).sort((a, b) => b[1].length - a[1].length).slice(0, 3).map(e => Number(e[0]));
+      const dense = Object.entries(d.links).filter(e => !duplicate(d.id, Number(e[0])))
+        .sort((a, b) => b[1].length - a[1].length).slice(0, 3).map(e => Number(e[0]));
       return [...new Set([...(d.tocPdfPage ? [d.tocPdfPage] : []), ...dense])].map(p => ({ doc: d.id, page: p, links: d.links[p].length }));
     });
   });

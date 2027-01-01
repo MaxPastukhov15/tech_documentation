@@ -28,11 +28,10 @@ test('works offline after reload: shell, search, viewer with highlight', async (
   await expect(page.locator('.viewer-slot.cur canvas')).toBeVisible();
 
   // at most 4 canvases while scrolling forward
-  const label = page.locator('.viewer-nav span');
   for (let i = 0; i < 6; i++) {
-    const before = await label.textContent();
+    const before = await current(page);
     await scrollPages(page, 1);
-    await expect(label).not.toHaveText(before!);
+    await expect.poll(() => current(page)).toBe(before + 1);
     await expect.poll(() => page.locator('.viewer-slot.cur canvas').evaluate((c: HTMLCanvasElement) => c.width)).toBeGreaterThan(0);
   }
   // (pdf.js adds its own 300x150 text-measure canvas outside .pdf-page)
@@ -40,6 +39,11 @@ test('works offline after reload: shell, search, viewer with highlight', async (
   expect(await page.locator('.pdf-page canvas').count()).toBeLessThanOrEqual(4);
   expect(await page.locator('.pdf-page').count()).toBeLessThanOrEqual(4);
 });
+
+/** The place of the page in the middle of the ribbon, from 0. */
+async function current(page: import('@playwright/test').Page) {
+  return page.locator('.viewer-slot').evaluateAll(all => all.findIndex(s => s.classList.contains('cur')));
+}
 
 /** Moves the ribbon by whole pages, as a finger would. */
 async function scrollPages(page: import('@playwright/test').Page, n: number) {
@@ -60,75 +64,79 @@ async function goOffline(page: import('@playwright/test').Page, context: import(
   await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
 }
 
-/** Home -> «Импост» -> IVAPER 70, the list that holds 2021 page 2.09. */
+/** Home -> «Импост» -> IVAPER 70: the ribbon of that section, at its first page (page 33 of 2027). */
 async function openImpost70(page: import('@playwright/test').Page) {
   await page.locator('.tile', { hasText: 'Импост' }).click();
   await page.locator('a.row', { hasText: 'IVAPER 70' }).click();
-  await expect(page.locator('a.row.page').first()).toBeVisible();
+  await expect(page.locator('.viewer-slot.cur canvas')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.viewer-bar .path')).toHaveText('IVAPER 70 › Импост');
 }
 
-test('offline: open 2.09, tap 1702, return by button and by system back', async ({ page, context }) => {
+test('a tile opens its pages as a ribbon, without page numbers or document marks', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
+  await openImpost70(page);
+  await expect(page.locator('a.row.page')).toHaveCount(0);
+  await expect(page.locator('.viewer .badge')).toHaveCount(0);
+  await expect(page.locator('.viewer-bar')).not.toContainText(/стр\.|2021|2027/);
+});
+
+test('offline: the next page of Импост 70, tap 1702, return by button and by system back', async ({ page, context }) => {
   await goOffline(page, context);
   await openImpost70(page);
-  await page.locator('a.row.page', { hasText: '2.09' }).click();
+  await page.locator('.viewer-body').hover();
+  await page.mouse.wheel(0, (await page.locator('.viewer-slot.cur').boundingBox())!.height + 8);
+  await expect(page).toHaveURL(/#\/tile\/impost\/70\?at=2027:27$/);
+  const onRibbon = page.url();
 
-  const label = page.locator('.viewer-nav span');
   const link = page.locator('.viewer-slot.cur .linkLayer button[aria-label="Артикул 1702"]');
-  const back = page.getByRole('button', { name: 'Вернуться к 2.09' });
-  await expect(label).toHaveText('2.09', { timeout: 30_000 });
-
+  const back = page.getByRole('button', { name: /^‹ Вернуться: Импост/ });
   const follow = async () => {
     await expect(page.locator('.viewer-slot.cur .textLayer span').first()).toBeAttached({ timeout: 30_000 });
-    await link.click();
-    await expect(page).toHaveURL(/#\/view\/2021\/\d+\?hl=1702/);
-    await expect(label).not.toHaveText('2.09');
+    await link.first().click();
+    // 1702 is in 2027: the whole catalog opens at its page there
+    await expect(page).toHaveURL(/#\/view\/2027\/47\?hl=1702&via=link$/);
     await expect(page.locator('.viewer-slot.cur .textLayer .hl').first()).toContainText('1702', { timeout: 30_000 });
     await expect(back).toBeVisible();
   };
 
   await follow();
   await back.click();
-  await expect(label).toHaveText('2.09', { timeout: 30_000 });
+  await expect(page).toHaveURL(onRibbon);
   await expect(back).toHaveCount(0);
 
   await follow();
   await page.goBack();
-  await expect(label).toHaveText('2.09', { timeout: 30_000 });
+  await expect(page).toHaveURL(onRibbon);
   await expect(back).toHaveCount(0);
 });
 
-test('scrolling down from 2.09 reaches 2.10 and updates the address', async ({ page }) => {
+test('scrolling a section ribbon updates the address, not the history', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
-  await openImpost70(page);
+  await page.locator('.tile', { hasText: 'Импост' }).click();
   const list = page.url();
-  await page.locator('a.row.page', { hasText: '2.09' }).click();
-  const label = page.locator('.viewer-nav span');
-  await expect(label).toHaveText('2.09', { timeout: 30_000 });
+  await page.locator('a.row', { hasText: 'IVAPER 70' }).click();
   await expect(page.locator('.viewer-slot.cur canvas')).toBeVisible({ timeout: 30_000 });
-  const opened = page.url();
   const entries = await page.evaluate(() => history.length);
 
   await page.locator('.viewer-body').hover();
-  const height = (await page.locator('.viewer-slot.cur').boundingBox())!.height;
-  await page.mouse.wheel(0, height + 8);
-  await expect(label).toHaveText('2.10');
-  await expect(page).not.toHaveURL(opened);
-  await expect(page).toHaveURL(/#\/view\/2021\/\d+$/);
-  const pdfPage = (url: string) => Number(url.split('/').pop());
-  expect(pdfPage(page.url())).toBe(pdfPage(opened) + 1);
+  await page.mouse.wheel(0, (await page.locator('.viewer-slot.cur').boundingBox())!.height + 8);
+  await expect(page).toHaveURL(/#\/tile\/impost\/70\?at=2027:27$/);
   expect(await page.evaluate(() => history.length)).toBe(entries);
+
+  await page.reload();
+  await expect(page.locator('.viewer-slot.cur canvas')).toBeVisible({ timeout: 30_000 });
+  expect(await current(page)).toBe(1);
 
   await page.goBack();
   await expect(page).toHaveURL(list);
 });
 
-test('long press in section opens preview', async ({ page }) => {
+test('long press on a search hit opens preview', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
-  await openImpost70(page);
+  const row = await searchAndOpen(page, '3486');
   const list = page.url();
-  const row = page.locator('a.row.page', { hasText: '2.09' });
   const preview = page.getByRole('dialog', { name: 'Предпросмотр страницы' });
   const hold = async () => {
     await row.hover();
@@ -146,7 +154,7 @@ test('long press in section opens preview', async ({ page }) => {
 
   await hold();
   await preview.locator('.preview-page').click();
-  await expect(page).toHaveURL(/#\/view\/2021\/\d+$/);
+  await expect(page).toHaveURL(/#\/view\/2027\/\d+\?hl=3486$/);
   await expect(preview).toHaveCount(0);
 });
 
@@ -154,41 +162,22 @@ test('home button does not lead back into the catalog', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
   await openImpost70(page);
-  await page.locator('a.row.page', { hasText: '2.09' }).click();
-  await expect(page.locator('.viewer-nav span')).toHaveText('2.09', { timeout: 30_000 });
 
   await page.locator('a.back').click();
   await expect(page).toHaveURL(/\/(#\/)?$/);
   await expect(page.locator('.tile').first()).toBeVisible();
 
   await page.goBack();
-  expect(page.url()).not.toContain('#/view/');
+  expect(page.url()).not.toContain('#/tile/impost/70');
 });
 
-test('the path above a page goes back to the list of pages', async ({ page }) => {
+test('the path above a page opens the list of systems of its section', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
   await openImpost70(page);
-  const list = page.url();
-  await page.locator('a.row.page', { hasText: '2.09' }).click();
-  await expect(page.locator('.viewer-nav span')).toHaveText('2.09', { timeout: 30_000 });
-
-  await page.locator('.viewer-bar .path a', { hasText: 'IVAPER 70' }).click();
-  await expect(page.locator('a.row.page', { hasText: '2.09' })).toBeVisible();
-  expect(page.url()).toBe(list);
-  // a step back, not a new entry: the system "Back" goes on towards home, not to the page
-  await page.goBack();
-  expect(page.url()).not.toContain('#/view/');
-});
-
-test('section shows 2021 before 2027', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
-  await openImpost70(page);
-  const docs = await page.locator('a.row.page .badge').allTextContents();
-  expect(docs).toContain('2021');
-  expect(docs).toContain('2027');
-  expect(docs).toEqual([...docs].sort());
+  await page.locator('.viewer-bar .path a', { hasText: 'Импост' }).click();
+  await expect(page).toHaveURL(/#\/tile\/impost$/);
+  await expect(page.locator('a.row', { hasText: 'IVAPER 70' })).toBeVisible();
 });
 
 test('fresh install shows no update banner', async ({ page }) => {
@@ -232,7 +221,7 @@ test('a new version waits, «Обновить» reloads the page on it', async (
     await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText('Доступна новая версия приложения')).toHaveCount(0);
     await page.locator('a.gear').click();
-    await expect(page.getByText('Приложение обновлено')).toBeVisible();
+    await expect(page.locator('table.status tr', { hasText: 'Приложение' })).toContainText('обновлено');
   } finally {
     writeFileSync('dist/index.html', html);
     writeFileSync('dist/sw.js', sw);
