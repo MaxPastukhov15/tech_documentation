@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
-import { goHome, parseHash, stepOf, viewHref, withStep } from '../../src/app/router';
+import { goHome, goUp, parseHash, prevOf, stepOf, viewHref, withPrev, withStep } from '../../src/app/router';
 
 describe('router', () => {
   it('parses legacy catalog view hash', () => {
@@ -61,5 +61,33 @@ describe('history steps', () => {
     expect(stepOf({ step: 2 })).toBe(2);
     expect(stepOf({ preview: true })).toBeUndefined();
     expect(stepOf(null)).toBeUndefined();
+  });
+});
+
+describe('one level up', () => {
+  const run = (state: unknown, href: string) => {
+    const h = { state, back: vi.fn() };
+    const loc = { hash: '#/view/2021/33' };
+    goUp(h, loc, href);
+    return { back: h.back, hash: loc.hash };
+  };
+  it('goes back when the list is the entry right behind', () => {
+    const { back, hash } = run({ step: 3, prev: '#/tile/impost/62' }, '#/tile/impost/62');
+    expect(back).toHaveBeenCalledTimes(1);
+    expect(hash).toBe('#/view/2021/33');
+  });
+  it('opens the list when the page was reached some other way', () => {
+    const { back, hash } = run({ step: 3, prev: '#/tile/impost/62' }, '#/tile/impost');
+    expect(back).not.toHaveBeenCalled();
+    expect(hash).toBe('#/tile/impost');
+  });
+  it('opens the list when the entry does not know where it came from', () => {
+    expect(run(null, '#/tile/impost').hash).toBe('#/tile/impost');
+  });
+  it('withPrev keeps other state fields', () => {
+    expect(withPrev({ step: 2 }, '#/tile/ramy')).toEqual({ step: 2, prev: '#/tile/ramy' });
+    expect(prevOf({ prev: '#/' })).toBe('#/');
+    expect(prevOf({ step: 1 })).toBeUndefined();
+    expect(prevOf(null)).toBeUndefined();
   });
 });

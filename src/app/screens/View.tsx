@@ -1,3 +1,4 @@
+import { Fragment } from 'preact';
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import type { CatalogData, PageLink } from '../../parser/types';
 import { articleHomesOf, resolveArticleLink, type ArticleHomes } from '../../parser/pageLinks';
@@ -6,7 +7,8 @@ import type { PdfCache } from '../pdfCache';
 import { watchVisibility } from '../visibility';
 import { Viewer } from '../viewer/Viewer';
 import type { Target, UserStore } from '../userStore';
-import { nextState, replaceEntry, viewHref, viewOwnHref, type Via } from '../router';
+import { goUp, nextState, replaceEntry, viewHref, viewOwnHref, type Via } from '../router';
+import { crumbsOf } from '../crumbs';
 import { createReturnStack } from '../viewer/returnStack';
 import { pageLabel } from '../labels';
 import { holdThumbs, ThumbContext } from '../thumbs/Thumb';
@@ -185,8 +187,17 @@ export function CatalogView({ catalog, pdfs, pdfCache, doc, pdfPage, hl, via, us
   };
 
   const i = info(page);
-  const header = [i?.system && i.system !== 'all' ? `IVAPER ${i.system}` : '', i?.section ?? '']
-    .filter(Boolean).join(' › ');
+  const crumbs = i ? crumbsOf(i) : [];
+  const withSystem = !!i?.system && i.system !== 'all';
+  // each part opens the list one level up; the system "Back" then does not return to the page
+  const header = crumbs.map((c, n) => (
+    <Fragment key={n}>
+      {n === 0 ? '' : n === 1 && withSystem ? ' › ' : ', '}
+      {c.href
+        ? <a href={c.href} onClick={e => { e.preventDefault(); goUp(history, location, c.href!); }}>{c.label}</a>
+        : c.label}
+    </Fragment>
+  ));
 
   if (error) return <p class="error screen">{error}</p>;
   if (!pdf) return <p class="note screen">Открываем…</p>;
@@ -198,7 +209,7 @@ export function CatalogView({ catalog, pdfs, pdfCache, doc, pdfPage, hl, via, us
         // a catalog update reopens the viewer: it must stay on the page the reader is at
         initialPage={cur.current}
         highlight={article ? (article.numbers.length ? article.numbers : [article.id]) : undefined}
-        header={header || undefined}
+        header={crumbs.length ? header : undefined}
         tag={doc}
         labelOf={labelOf}
         linksOf={p => docInfo.links[p] ?? []}

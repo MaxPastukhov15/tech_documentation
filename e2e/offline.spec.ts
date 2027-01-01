@@ -165,6 +165,22 @@ test('home button does not lead back into the catalog', async ({ page }) => {
   expect(page.url()).not.toContain('#/view/');
 });
 
+test('the path above a page goes back to the list of pages', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });
+  await openImpost70(page);
+  const list = page.url();
+  await page.locator('a.row.page', { hasText: '2.09' }).click();
+  await expect(page.locator('.viewer-nav span')).toHaveText('2.09', { timeout: 30_000 });
+
+  await page.locator('.viewer-bar .path a', { hasText: 'IVAPER 70' }).click();
+  await expect(page.locator('a.row.page', { hasText: '2.09' })).toBeVisible();
+  expect(page.url()).toBe(list);
+  // a step back, not a new entry: the system "Back" goes on towards home, not to the page
+  await page.goBack();
+  expect(page.url()).not.toContain('#/view/');
+});
+
 test('section shows 2021 before 2027', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.tile').first()).toBeVisible({ timeout: 60_000 });

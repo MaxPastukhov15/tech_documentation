@@ -9,7 +9,7 @@ vi.mock('../../src/app/viewer/Viewer', async () => {
     Viewer: (p: import('../../src/app/viewer/Viewer').ViewerProps) => {
       viewer.props = p;
       useEffect(() => { viewer.mounts++; }, []);
-      return <>{p.footer}</>;
+      return <><nav data-testid="path">{p.header}</nav>{p.footer}</>;
     },
   };
 });
@@ -422,9 +422,8 @@ describe('screens', () => {
     render(<App deps={deps} />);
     await waitFor(() => expect(viewer.props).not.toBeNull());
     const p = viewer.props!;
-    expect([p.header, p.labelOf(11), p.labelOf(12), p.tag, p.pageCount]).toEqual(
-      ['IVAPER 70 › Штапик', '2.09', 'с. 12', '2021', 2],
-    );
+    expect([p.labelOf(11), p.labelOf(12), p.tag, p.pageCount]).toEqual(['2.09', 'с. 12', '2021', 2]);
+    expect(screen.getByTestId('path').textContent).toBe('IVAPER 70 › Штапик');
     p.onPageChange(11);
     expect(userStore.pushRecent).toHaveBeenLastCalledWith(
       { source: 'catalog', doc: '2021', articleId: '3486', pdfPage: 11 }, '3486 Штапик обзорный',
@@ -651,6 +650,7 @@ describe('screens', () => {
     const app = render(<App deps={deps} />);
     await waitFor(() => expect(viewer.props?.initialPage).toBe(11));
     viewer.props!.onPageChange(12);
+    await waitFor(() => expect(viewer.mounts).toBeGreaterThan(0)); // effects run after the paint
     const mounts = viewer.mounts;
     catalogStore.current.mockResolvedValue({ catalog, pdfs: { '2021': new Blob(), '2027': new Blob() } });
     catalogStore.checkForUpdate.mockResolvedValue('updated');
@@ -691,17 +691,17 @@ describe('screens', () => {
     render(<App deps={withThumbs().deps} />);
     await waitFor(() => expect(history.state).toEqual({ step: 0 }));
     location.hash = '#/tile/shtapik/70';
-    await waitFor(() => expect(history.state).toEqual({ step: 1 }));
+    await waitFor(() => expect(history.state).toEqual({ step: 1, prev: '#/' }));
     const row = await rowAt('#/view/2021/11');
     await rest(); // jsdom reports the navigation later: its popstate would close the preview
 
     await hold(row);
-    expect(history.state).toEqual({ preview: true, step: 2 });
+    expect(history.state).toEqual({ preview: true, prev: '#/tile/shtapik/70', step: 2 });
     const page = await screen.findByTestId('pdf-page');
     await press(page, 'pointerdown');
     fireEvent.click(page); // replaces the preview entry
     await waitFor(() => expect(viewer.props?.initialPage).toBe(11));
-    expect(history.state).toEqual({ step: 2 });
+    expect(history.state).toEqual({ prev: '#/tile/shtapik/70', step: 2 });
 
     viewer.props!.onLink!({ kind: 'goto', pdfPage: 12, rect: [0, 0, 0.1, 0.1] }, 11);
     expect(history.state).toEqual({ fromLink: true, step: 3 });
@@ -710,6 +710,42 @@ describe('screens', () => {
     expect(fireEvent.click(screen.getByLabelText('На главный экран'))).toBe(false);
     expect(go.mock.calls).toEqual([[-3]]);
     go.mockRestore();
+  });
+
+  it('the path above a page goes one level up: back to the list right behind, else opens it', async () => {
+    fakeThumbs();
+    render(<App deps={withThumbs().deps} />);
+    await waitFor(() => expect(history.state).toEqual({ step: 0 }));
+    location.hash = '#/tile/shtapik/70';
+    for (const how of ['tap', 'preview'] as const) {
+      const row = await rowAt('#/view/2021/11');
+      await rest(); // jsdom reports the navigation later: its popstate would close the preview
+      if (how === 'tap') {
+        await press(row, 'pointerdown');
+        await press(row, 'pointerup');
+        fireEvent.click(row);
+      } else {
+        await hold(row);
+        const page = await screen.findByTestId('pdf-page');
+        await press(page, 'pointerdown');
+        fireEvent.click(page);
+      }
+      await waitFor(() => expect(location.hash).toBe('#/view/2021/11'));
+      const system = await screen.findByRole('link', { name: 'IVAPER 70' });
+      expect(system.getAttribute('href')).toBe('#/tile/shtapik/70');
+      const back = vi.spyOn(history, 'back').mockImplementation(() => {});
+      expect(fireEvent.click(system)).toBe(false);
+      expect(back).toHaveBeenCalledTimes(1);
+      expect(location.hash).toBe('#/view/2021/11');
+      back.mockRestore();
+      if (how === 'tap') {
+        history.back();
+        await waitFor(() => expect(location.hash).toBe('#/tile/shtapik/70'));
+      }
+    }
+    // the section list is not the entry right behind: it opens as a new one
+    fireEvent.click(screen.getByRole('link', { name: 'Штапик' }));
+    await waitFor(() => expect(location.hash).toBe('#/tile/shtapik'));
   });
 
   it('⚙ on the settings screen does not navigate', async () => {
@@ -727,7 +763,7 @@ describe('screens', () => {
     render(<App deps={makeDeps().deps} />);
     await waitFor(() => expect(history.state).toEqual({ step: 0 }));
     location.hash = '#/bookmarks';
-    await waitFor(() => expect(history.state).toEqual({ step: 1 }));
+    await waitFor(() => expect(history.state).toEqual({ step: 1, prev: '#/' }));
     await screen.findByLabelText('На главный экран');
     history.replaceState(null, ''); // a link to the same address does this
     fireEvent.click(screen.getByLabelText('На главный экран'));

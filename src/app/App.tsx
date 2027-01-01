@@ -10,7 +10,7 @@ import { createPdfCache } from './pdfCache';
 import { watchVisibility } from './visibility';
 import { holdThumbs, ThumbContext } from './thumbs/Thumb';
 import type { OwnPageText } from './search';
-import { goHome, parseHash, stepOf, withStep, type Route } from './router';
+import { goHome, parseHash, stepOf, withPrev, withStep, type Route } from './router';
 import { Home } from './screens/Home';
 import { Section } from './screens/Section';
 import { Bookmarks } from './screens/Bookmarks';
@@ -146,15 +146,21 @@ export function App({ deps }: { deps: AppDeps }) {
 
   // the number of the entry on screen, see stepOf
   const step = useRef<number | undefined>(undefined);
+  // the address on screen before this one, see prevOf
+  const shown = useRef<string | undefined>(undefined);
   const numberEntry = () => {
     let n = stepOf(history.state);
     if (n === undefined) {
       // a new entry; one already numbered was reached by going back or forward, or by reloading
       if (parseHash(location.hash).name === 'home') n = 0;
       else if (step.current !== undefined) n = step.current + 1;
-      if (n !== undefined) history.replaceState(withStep(history.state, n), '');
+      if (n !== undefined) {
+        const state = withStep(history.state, n);
+        history.replaceState(n > 0 && shown.current !== undefined ? withPrev(state, shown.current) : state, '');
+      }
     }
     step.current = n;
+    shown.current = location.hash;
   };
 
   useEffect(() => {

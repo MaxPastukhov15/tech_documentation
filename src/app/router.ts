@@ -83,8 +83,9 @@ export function nextState(current: unknown, fields: object): object {
 /** Like `location.replace`, which alone would lose the number of the entry. */
 export function replaceEntry(href: string): void {
   const step = stepOf(history.state);
+  const prev = prevOf(history.state); // the entry behind stays the same
   location.replace(href);
-  if (step !== undefined) history.replaceState(withStep(null, step), '');
+  if (step !== undefined) history.replaceState(withStep(prev === undefined ? null : { prev }, step), '');
 }
 
 /**
@@ -95,6 +96,25 @@ export function goHome(h: Pick<History, 'state' | 'go'>, loc: Pick<Location, 're
   const step = stepOf(h.state) ?? known;
   if (step === undefined) loc.replace('#/');
   else if (step > 0) h.go(-step);
+}
+
+/** The address the entry was reached from, when the app saw it happen. */
+export function prevOf(state: unknown): string | undefined {
+  const prev = (state as { prev?: unknown } | null | undefined)?.prev;
+  return typeof prev === 'string' ? prev : undefined;
+}
+
+export function withPrev(state: unknown, prev: string): object {
+  return { ...(state as object | null), prev };
+}
+
+/**
+ * One level up to the list `href`: back, when that list is the entry right behind, so that the
+ * system "Back" does not return to the page; otherwise a new entry.
+ */
+export function goUp(h: Pick<History, 'state' | 'back'>, loc: Pick<Location, 'hash'>, href: string): void {
+  if (prevOf(h.state) === href) h.back();
+  else loc.hash = href;
 }
 
 export function fmtDateTime(iso: string): string {

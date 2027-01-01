@@ -103,7 +103,8 @@ export function PreviewProvider({ pdfs, pdfCache, nav, children }:
   const [target, setTarget] = useState<PreviewTarget | null>(null);
   const [open] = useState(() => (t: PreviewTarget) => {
     // an entry of its own, so the system "Back" closes the preview and stays on the list
-    history.pushState(nextState(history.state, { preview: true }), '');
+    // the list stays right behind: the page opened from the preview replaces this entry
+    history.pushState(nextState(history.state, { preview: true, prev: location.hash }), '');
     setTarget(t);
   });
   useEffect(() => { setTarget(null); }, [nav]);
