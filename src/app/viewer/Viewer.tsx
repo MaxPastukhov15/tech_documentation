@@ -2,27 +2,30 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { PageLink } from '../../parser/types';
 import type { PDFDocumentProxy } from '../pdf';
+import type { Slot } from '../book';
 import { PdfPage } from './PdfPage';
 import { fitScale } from './canvasSize';
 import { currentPage, offsets, pageAt, visiblePages } from './ribbon';
 import './viewer.css';
 
+/** Pages of the ribbon are numbered from 1: page `i` is `slots[i - 1]`. */
 export interface ViewerProps {
-  doc: PDFDocumentProxy;
-  pageCount: number;
+  /** The pages of the ribbon, each a page of one of `docs`. */
+  slots: Slot[];
+  /** Open documents by id; a page whose document is not here yet keeps its place empty. */
+  docs: Record<string, PDFDocumentProxy>;
   initialPage: number;
   highlight?: string[];
-  /** The path above the page label, such as «IVAPER 62 › Импост». */
+  /** The path above the page, such as «IVAPER 62 › Импост». */
   header?: ComponentChildren;
-  /** Short mark of the document, shown next to the path. */
-  tag?: string;
-  labelOf: (pdfPage: number) => string;
+  /** Shown after the path, when given. */
+  labelOf?: (page: number) => string;
   /** The page in the middle of the screen changed. */
-  onPageChange: (pdfPage: number) => void;
+  onPageChange: (page: number) => void;
   onBookmark: () => void;
-  linksOf?: (pdfPage: number) => PageLink[];
-  /** `pdfPage` is the page the link was tapped on: several are on screen. */
-  onLink?: (l: PageLink, pdfPage: number) => void;
+  linksOf?: (page: number) => PageLink[];
+  /** `page` is the page the link was tapped on: several are on screen. */
+  onLink?: (l: PageLink, page: number) => void;
   footer?: ComponentChildren;
 }
 
@@ -39,7 +42,8 @@ const FLING_PAUSE_MS = 120;
 const sameList = (a: number[], b: number[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
 export function Viewer(props: ViewerProps) {
-  const { doc, pageCount, header, tag, labelOf, highlight } = props;
+  const { slots, docs, header, labelOf, highlight } = props;
+  const pageCount = slots.length;
   const [initial] = useState(() => Math.min(Math.max(1, props.initialPage), pageCount));
   const [current, setCurrent] = useState(initial);
   const [pages, setPages] = useState([initial]); // those that are drawn
@@ -194,9 +198,11 @@ export function Viewer(props: ViewerProps) {
   // sizes of the pages about to be drawn; a re-opened document gives the same ones
   useEffect(() => {
     for (const p of pages) {
-      if (sizes.has(p)) continue;
+      const slot = slots[p - 1];
+      const doc = slot && docs[slot.doc];
+      if (sizes.has(p) || !doc) continue;
       // not dropped when the reader moves on: the page has this size whenever it is reached again
-      doc.getPage(p).then(page => {
+      doc.getPage(slot.pdfPage).then(page => {
         const v = page.getViewport({ scale: 1 });
         setSizes(old => {
           if (old.has(p)) return old;
@@ -205,7 +211,7 @@ export function Viewer(props: ViewerProps) {
         });
       }).catch(() => {});
     }
-  }, [doc, pages]);
+  }, [docs, slots, pages]);
 
   useEffect(() => { props.onPageChange(current); }, [current]);
 
@@ -281,17 +287,16 @@ export function Viewer(props: ViewerProps) {
     setAlone(false);
   };
   // the click that follows a drag or a pinch is not a tap
-  const follow = (l: PageLink, pdfPage: number) => {
-    if (!gesture.current.moved) props.onLink?.(l, pdfPage);
+  const follow = (l: PageLink, page: number) => {
+    if (!gesture.current.moved) props.onLink?.(l, page);
   };
-  const label = labelOf(current);
+  const label = labelOf?.(current) ?? '';
   const drawn = new Set(!ready ? [] : alone ? pages.filter(p => p === initial) : pages);
 
   return (
     <div class="viewer">
       <div class="viewer-bar">
-        <span class="path">{header}{header ? ' › ' : ''}{label}</span>
-        {tag && <b class="badge">{tag}</b>}
+        <span class="path">{header}{header && label ? ' › ' : ''}{label}</span>
         <button aria-label="В закладки" onClick={props.onBookmark}>★</button>
       </div>
       <div
@@ -306,14 +311,15 @@ export function Viewer(props: ViewerProps) {
         <div ref={inner} style={{ width: `${layout.width}px` }}>
           {ready && layout.heights.map((h, i) => {
             const p = i + 1;
+            const doc = docs[slots[i].doc];
             return (
               <div
                 key={p}
                 class={p === current ? 'viewer-slot cur' : 'viewer-slot'}
                 style={{ width: `${layout.widths[i]}px`, height: `${h}px` }}
               >
-                {drawn.has(p) && sizes.has(p) && (
-                  <PdfPage doc={doc} pdfPage={p} scale={layout.scales[i]}
+                {drawn.has(p) && sizes.has(p) && doc && (
+                  <PdfPage doc={doc} pdfPage={slots[i].pdfPage} scale={layout.scales[i]}
                     highlight={p === initial ? highlight : undefined} onFound={onFound}
                     onDrawn={p === initial ? () => setAlone(false) : undefined}
                     links={props.linksOf?.(p)} onLink={l => follow(l, p)} />
@@ -324,9 +330,6 @@ export function Viewer(props: ViewerProps) {
         </div>
       </div>
       {props.footer}
-      <div class="viewer-nav">
-        <span>{label}</span>
-      </div>
     </div>
   );
 }

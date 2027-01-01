@@ -36,7 +36,7 @@ describe('LinkLayer', () => {
     const onLink = vi.fn();
     const doc = { getPage: async () => ({ getViewport: () => ({ width: 595, height: 842 }) }) } as never;
     render(
-      <Viewer doc={doc} pageCount={2} initialPage={1} labelOf={String} onPageChange={() => {}}
+      <Viewer slots={[{ doc: "a", pdfPage: 1 }, { doc: "a", pdfPage: 2 }]} docs={{ a: doc }} initialPage={1} labelOf={String} onPageChange={() => {}}
         onBookmark={() => {}} linksOf={() => links} onLink={onLink} footer={<p>подвал</p>} />,
     );
     expect(screen.getByText('подвал')).toBeTruthy();

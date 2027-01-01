@@ -204,13 +204,12 @@ export function CatalogView({ catalog, pdfs, pdfCache, doc, pdfPage, hl, via, us
   return (
     <>
       <Viewer
-        doc={pdf}
-        pageCount={docInfo.pages.length}
+        slots={docInfo.pages.map(x => ({ doc, pdfPage: x.pdfPage }))}
+        docs={{ [doc]: pdf }}
         // a catalog update reopens the viewer: it must stay on the page the reader is at
         initialPage={cur.current}
         highlight={article ? (article.numbers.length ? article.numbers : [article.id]) : undefined}
         header={crumbs.length ? header : undefined}
-        tag={doc}
         labelOf={labelOf}
         linksOf={p => docInfo.links[p] ?? []}
         onLink={follow}
@@ -263,8 +262,8 @@ export function OwnView({ fileId, pdfPage, user }: OwnViewProps) {
   return (
     <>
       <Viewer
-        doc={doc}
-        pageCount={doc.numPages}
+        slots={Array.from({ length: doc.numPages }, (_, i) => ({ doc: 'own', pdfPage: i + 1 }))}
+        docs={{ own: doc }}
         initialPage={pdfPage}
         header={name || undefined}
         labelOf={p => `стр. ${p}`}

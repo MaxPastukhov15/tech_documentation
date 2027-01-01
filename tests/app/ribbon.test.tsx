@@ -52,10 +52,13 @@ const mounted = () => [...document.querySelectorAll('[data-testid=pdf-page]')].m
 const cur = () => slots().findIndex(s => s.classList.contains('cur')) + 1;
 const height = (p: number) => parseFloat(slots()[p - 1].style.height);
 
-async function open(over: Partial<ViewerProps> = {}) {
+const pagesOf = (n: number, doc = 'a') => Array.from({ length: n }, (_, i) => ({ doc, pdfPage: i + 1 }));
+
+async function open(over: Partial<ViewerProps> & { doc?: PDFDocumentProxy } = {}) {
+  const { doc = fakeDoc(), ...rest } = over;
   const props: ViewerProps = {
-    doc: fakeDoc(), pageCount: 60, initialPage: 1, labelOf: p => `p${p}`,
-    onPageChange: vi.fn(), onBookmark: () => {}, ...over,
+    slots: pagesOf(60), docs: { a: doc }, initialPage: 1, labelOf: p => `p${p}`,
+    onPageChange: vi.fn(), onBookmark: () => {}, ...rest,
   };
   const view = render(<Viewer {...props} />);
   await waitFor(() => expect(mounted()).toContain(props.initialPage));
@@ -125,7 +128,7 @@ describe('ribbon', () => {
     expect(cur()).toBe(30);
     expect(props.onPageChange).toHaveBeenCalledTimes(1);
     expect(props.onPageChange).toHaveBeenCalledWith(30);
-    expect(document.querySelector('.viewer-nav span')!.textContent).toBe('p30');
+    expect(document.querySelector('.viewer-bar .path')!.textContent).toBe('p30');
   });
 
   it('current page follows the middle of the viewport', async () => {
@@ -134,7 +137,7 @@ describe('ribbon', () => {
     await scrollTo(STEP - 200); // the middle (250 below the top) is on page 2
     expect(cur()).toBe(2);
     expect(props.onPageChange).toHaveBeenLastCalledWith(2);
-    expect(document.querySelector('.viewer-nav span')!.textContent).toBe('p2');
+    expect(document.querySelector('.viewer-bar .path')!.textContent).toBe('p2');
     expect(body()).toBe(node);
   });
 
@@ -155,7 +158,7 @@ describe('ribbon', () => {
     await scrollTo(body().scrollTop + 123);
     const before = [body().scrollTop, body().scrollLeft, height(10), cur()];
     expect(height(10)).toBe(1000); // zoomed twice
-    await act(async () => { view.rerender(<Viewer {...props} doc={fakeDoc()} />); });
+    await act(async () => { view.rerender(<Viewer {...props} docs={{ a: fakeDoc() }} />); });
     expect([body().scrollTop, body().scrollLeft, height(10), cur()]).toEqual(before);
   });
 
@@ -217,7 +220,7 @@ describe('ribbon', () => {
 
   it('no page buttons and horizontal swipe does not change page', async () => {
     const { props } = await open({ initialPage: 5 });
-    expect(document.querySelectorAll('.viewer-nav button')).toHaveLength(0);
+    expect(document.querySelectorAll('.viewer button:not([aria-label])')).toHaveLength(0);
     await act(async () => {
       fireEvent.pointerDown(body(), pointer(1, 300, 200));
       fireEvent.pointerMove(body(), pointer(1, 50, 200));
@@ -234,6 +237,33 @@ describe('ribbon', () => {
     await scrollTo(2 * STEP);
     await waitFor(() => expect(mounted()).toContain(3));
     expect(highlighted.el.scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ribbon of several documents', () => {
+  it('draws each page from its own document', async () => {
+    const a = fakeDoc();
+    const b = fakeDoc();
+    const fromA = vi.spyOn(a, 'getPage');
+    const fromB = vi.spyOn(b, 'getPage');
+    await open({ slots: [{ doc: 'a', pdfPage: 1 }, { doc: 'b', pdfPage: 7 }, { doc: 'a', pdfPage: 2 }], docs: { a, b } });
+    await waitFor(() => expect(mounted()).toEqual([1, 7])); // the page on screen and its neighbour
+    expect(fromB).toHaveBeenCalledWith(7);
+    expect(fromA).not.toHaveBeenCalledWith(7);
+  });
+
+  it('a page whose document is not open yet keeps its place empty', async () => {
+    await open({ slots: [{ doc: 'a', pdfPage: 1 }, { doc: 'b', pdfPage: 7 }], docs: { a: fakeDoc() } });
+    await act(() => new Promise<void>(r => setTimeout(r, 20)));
+    expect(mounted()).toEqual([1]);
+    expect(slots()).toHaveLength(2);
+  });
+
+  it('no page label row under the ribbon and no document tag', async () => {
+    await open({ labelOf: undefined, header: 'IVAPER 70 › Рамы' });
+    expect(document.querySelector('.viewer-nav')).toBeNull();
+    expect(document.querySelector('.viewer-bar .badge')).toBeNull();
+    expect(document.querySelector('.viewer-bar .path')!.textContent).toBe('IVAPER 70 › Рамы');
   });
 });
 
